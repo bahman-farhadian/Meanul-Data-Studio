@@ -1,27 +1,12 @@
--- Daily rollups - the grain the trend panels actually want.
--- trip_stats_hourly answers "what happened this hour"; a dashboard asking
--- "how is this month trending" would otherwise have to sum 720+ hourly
--- rows itself, every time it renders.
+-- Daily grain for trend panels. trip_stats_daily sums the hourly table.
+-- od_matrix_daily reads trip_events because dropoff_zone_id is not on
+-- the hourly rollup.
 
--- 1. trip_stats_daily chains off trip_stats_hourly, not
--- trip_events directly: summing already-hourly sums into a daily
--- sum is exactly as correct as summing the raw events (addition
--- associates), and it is one order of magnitude less data for the
--- trigger to scan. A materialized view sourcing from another materialized
--- view's own target table is a normal, supported ClickHouse pattern - the
--- second MV just watches trip_stats_hourly's inserts instead of
--- trip_events's.
 CREATE TABLE IF NOT EXISTS hailpath.trip_stats_daily
 (
     day              Date,
     pickup_zone_id   UInt16,
     completed_trips  UInt32,
-    -- Decimal64(2), not Float64: this column is summed inside background
-    -- merges in an order nobody controls, and float addition is not
-    -- associative, so the stored total depended on merge history - the
-    -- same values in two orders measurably differ. sum() over Decimal64
-    -- widens to Decimal128, so the view below casts back explicitly
-    -- rather than relying on an implicit one.
     revenue          Decimal64(2),
     payout_total     Decimal64(2),
     surge_sum        Float64,
@@ -47,12 +32,6 @@ SELECT
 FROM hailpath.trip_stats_hourly
 GROUP BY day, pickup_zone_id;
 
-
--- 2. od_matrix_daily - pickup x dropoff, the real "where does demand from
--- this zone actually go" question, and the thing to compare against
--- od_pair_calibration's real TLC shares. Must source from
--- trip_events directly: dropoff_zone_id lives there, not in the
--- hourly rollup above.
 CREATE TABLE IF NOT EXISTS hailpath.od_matrix_daily
 (
     day               Date,
@@ -79,4 +58,3 @@ SELECT
 FROM hailpath.trip_events
 WHERE status = 'completed'
 GROUP BY day, pickup_zone_id, dropoff_zone_id;
-

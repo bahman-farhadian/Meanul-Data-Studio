@@ -467,30 +467,3 @@ not a table, and is not listed.
 | `matched_trips` | UInt32 |
 | `wait_s_sum` | UInt64 |
 | `waited_trips` | UInt32 |
-
-### `hailpath.driver_activity_hourly`
-
-| Column | Type |
-| --- | --- |
-| `hour` | DateTime('UTC') |
-| `zone_id` | UInt16 |
-| `positions` | SimpleAggregateFunction(sum, UInt64) |
-| `drivers` | AggregateFunction(uniq, UInt32) |
-| `idle_positions` | SimpleAggregateFunction(sum, UInt64) |
-| `en_route_positions` | SimpleAggregateFunction(sum, UInt64) |
-| `on_trip_positions` | SimpleAggregateFunction(sum, UInt64) |
-| `speed_kmh_sum` | SimpleAggregateFunction(sum, Float64) |
-| `speed_samples` | SimpleAggregateFunction(sum, UInt64) |
-| `max_speed_kmh` | SimpleAggregateFunction(max, Float32) |
-
-### `hailpath.rider_activity_hourly`
-
-| Column | Type |
-| --- | --- |
-| `hour` | DateTime('UTC') |
-| `zone_id` | UInt16 |
-| `positions` | SimpleAggregateFunction(sum, UInt64) |
-| `riders` | AggregateFunction(uniq, UInt32) |
-| `trips` | AggregateFunction(uniq, UInt64) |
-| `accuracy_m_sum` | SimpleAggregateFunction(sum, Float64) |
-| `accuracy_samples` | SimpleAggregateFunction(sum, UInt64) |
