@@ -12,10 +12,10 @@ CDC include-list, Connect loopback, cert skip, Grafana live-ops
 UTC/30s/15m, `CLICKHOUSE_DB=hailpath`, grants on `hailpath.*` only,
 `quality.sql` without `uniqExact` on positions. City scores from Redis
 GEO and `driver_last_known`, not `driver_location`. Debezium cgroup
-1280m, live RSS 46%.
+1280m, live RSS 46%. Unused position-activity rollups deleted. DDL
+comments are engine/partition/TTL.
 
-Still open: unused warehouse MVs (2.4), leftover rollup journals (2.5),
-panel-probe `rows > 0` (4.2), LION tiles (4.3).
+Still open: panel-probe `rows > 0` (4.2), LION tiles (4.3).
 
 ---
 
@@ -116,8 +116,11 @@ Every insert fans into MVs on 2g RAM.
 **Do:** Raw facts + the rollups the home dashboard reads. Add MVs when a
 panel needs them.
 
-**Status:** open. Home now reads `trip_last_status` and
-`driver_last_known`. Unused MVs were not dropped in this pass.
+**Status:** done. Deleted `012_position_rollups.sql` and the
+`driver_activity_hourly` / `rider_activity_hourly` tables and MVs.
+Grafana never queried them. Remaining objects are raw facts plus the
+rollups live-ops, history, marketplace, driver, and city dashboards
+read. Dictionary regenerated (17 warehouse tables).
 
 ### 2.5 DDL files are a capacity journal
 `002_positions.sql` used to be 79 GiB / monthly-part history for a 106k
@@ -126,9 +129,9 @@ fleet. This host is `CH_MEM=2g`.
 **Do:** Engine, partition, TTL. One line each. Measurements out of
 `ddl/`.
 
-**Status:** partial. Position, trip, and `012_position_rollups.sql`
-comments were cut. Some other rollup files still carry measurement
-notes.
+**Status:** done. `ddl/*.sql` comments are engine, partition, TTL, and
+constraints that still bind (Enum8 numbering, Decimal64). Tests forbid
+`GiB` / `make capacity` / `106,000` in those files.
 
 ### 2.6 Login opens database `default`
 Was `currentUser(), currentDatabase()` → `hailpath`, **`default`**.
@@ -243,16 +246,22 @@ refresh. UTC. Last-status from a small table.
 **Do:** One incident home page. Drill-down second. Accept a named
 metric, not `rows > 0`.
 
-**Status:** partial. Live-ops is the incident home. Panel-probe still
-treats any row as success.
+**Status:** open. Live-ops is the incident home. `panel-probe.py` still
+treats `count() > 0` as success. That is a verify-tool change, not a
+schema leftover. Named-metric bars (lag_s, open trips) need a probe
+rewrite and a decision on which panels may be quiet.
 
 ### 4.3 Map is OSM; router is LION
 Geomap XYZ is `hailpath-tiles` OSM on `:8080`. Routing uses `ways` /
-`ways_vertices_pgr` from LION (live 172,512 ways, 110,057 vertices).
+`ways_vertices_pgr` from LION (172,512 ways, 110,057 vertices).
 
 **Do:** LION tiles later. Do not call OSM the product map.
 
-**Status:** open. Later.
+**Status:** open. This is a new tile build from LION, not a delete.
+`nyc.mbtiles` is OSM/Planetiler. Grafana must later draw the same
+`ways` graph cars drive. That needs a LION vector/raster tile pipeline
+and a dashboard re-render. `make destroy` keeps the OSM tiles on
+purpose.
 
 ---
 
@@ -313,4 +322,5 @@ another review file.
 3.1–3.6 CDC storm, unused CDC, sink, hotspots, sessions, city GPS (done, live).
 4.1 home dashboard (done in source).
 5.1–5.4 Debezium RSS, Connect bind, cert skip, quality.sql (done, live).
-2.4–2.5, 4.2, 4.3 still open.
+2.4–2.5 unused MVs and DDL journals (done).
+4.2, 4.3 still open.
