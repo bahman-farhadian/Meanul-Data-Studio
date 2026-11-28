@@ -343,8 +343,13 @@ verify-positions:
 		--output-format PrettyCompactMonoBlock < z-config/check-positions.sql
 	@$(COMPOSE) exec -T hailpath-postgres psql -U postgres -d "$(call getenv,PG_DATABASE,hailpath)" -c \
 		"SELECT round((avg(ST_Length(route::geography))/1000)::numeric, 2) AS route_km, round((avg(ST_Distance(pickup_point::geography, dropoff_point::geography))/1000)::numeric, 2) AS chord_km, round(avg(ST_NPoints(route))) AS avg_vertices FROM trips WHERE route IS NOT NULL AND ended_at > now() - interval '1 hour';"
-	@$(COMPOSE) exec -T hailpath-postgres psql -U postgres -d "$(call getenv,PG_DATABASE,hailpath)" \
-		-f - < z-config/check-on-network.sql
+	@out=$$($(COMPOSE) exec -T hailpath-postgres psql -X -v ON_ERROR_STOP=1 --csv \
+		-U postgres -d "$(call getenv,PG_DATABASE,hailpath)" -f - < z-config/check-on-network.sql); \
+	printf '%s\n' "$$out"; \
+	if ! printf '%s\n' "$$out" | awk -F, 'NR == 2 && NF == 4 && $$1 > 0 && $$2 == 0 && $$3 == 0 && $$4 == 0 { passed=1 } END { exit !(NR == 2 && passed) }'; then \
+		printf "  $(R)FAIL$(X)    Need last-hour routed trips and zero off-network endpoints or long two-point routes.\n"; \
+		exit 1; \
+	fi
 
 # =============================================================================
 # Operate
