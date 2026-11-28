@@ -25,12 +25,12 @@ grafana-health:
 tiles-health:
 	$(call say,Tiles)
 	@root=$$(grep -E '^HAILPATH_VOLUME_ROOT=' $(ENV_FILE) | tail -1 | cut -d= -f2-); \
-	mb="$$root/hailpath-tiles-data/nyc.mbtiles"; \
+	mb="$$root/hailpath-tiles-data/lion.mbtiles"; \
 	if [ ! -s "$$mb" ]; then \
 		printf "  $(R)FAIL$(X)    %s missing — run $(C)make tiles-prepare$(X) once\n" "$$mb"; \
 		exit 1; \
 	fi; \
-	printf "  $(G)ok$(X)      nyc.mbtiles %s\n" "$$(du -h "$$mb" | cut -f1)"; \
+	printf "  $(G)ok$(X)      lion.mbtiles %s\n" "$$(du -h "$$mb" | cut -f1)"; \
 	hs=$$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' hailpath-tiles 2>/dev/null || true); \
 	if [ "$$hs" != healthy ]; then \
 		printf "  $(R)FAIL$(X)    hailpath-tiles is '%s' — start it: $(C)docker compose up -d hailpath-tiles$(X)\n" "$${hs:-not running}"; \
@@ -45,14 +45,27 @@ tiles-health:
 		exit 1; \
 	fi; \
 	printf "  $(G)ok$(X)      hailpath-tiles /styles.json 200\n"; \
-	png=$$($(COMPOSE) exec -T hailpath-grafana wget -S -O /dev/null "$$base/styles/hailpath/11/602/768.png" 2>&1 || true); \
-	if printf '%s' "$$png" | grep -q ' 200 OK' && printf '%s' "$$png" | grep -qi 'Content-Type: *image/png'; then \
-		printf "  $(G)ok$(X)      hailpath-tiles /styles/hailpath/11/602/768.png 200 image/png\n"; \
-	else \
-		printf "  $(R)FAIL$(X)    GET hailpath-tiles /styles/hailpath/11/602/768.png did not return 200 image/png\n"; \
-		printf '%s\n' "$$png" | sed -n '1,6p' | sed 's/^/              /'; \
-		exit 1; \
+	meta=$$($(COMPOSE) exec -T hailpath-grafana wget -qO- "$$base/data/lion.json"); \
+	if ! printf '%s\n' "$$meta" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"ways"'; then \
+		printf "  $(R)FAIL$(X)    LION TileJSON is missing the routing ways layer\n"; exit 1; \
 	fi; \
+	sample=11/603/769; \
+	bytes=$$($(COMPOSE) exec -T hailpath-grafana wget -qO- "$$base/data/lion/$$sample.pbf" | wc -c); \
+	if [ "$$bytes" -le 0 ]; then \
+		printf "  $(R)FAIL$(X)    Midtown LION vector tile is empty\n"; exit 1; \
+	fi; \
+	printf "  $(G)ok$(X)      Midtown LION vector tile (%s bytes)\n" "$$bytes"; \
+	for scale in '' '@2x'; do \
+		path="/styles/hailpath/$$sample$$scale.png"; \
+		png=$$($(COMPOSE) exec -T hailpath-grafana wget -S -O /dev/null "$$base$$path" 2>&1 || true); \
+		if printf '%s' "$$png" | grep -q ' 200 OK' && printf '%s' "$$png" | grep -qi 'Content-Type: *image/png'; then \
+			printf "  $(G)ok$(X)      hailpath-tiles %s 200 image/png\n" "$$path"; \
+		else \
+			printf "  $(R)FAIL$(X)    GET hailpath-tiles %s did not return 200 image/png\n" "$$path"; \
+			printf '%s\n' "$$png" | sed -n '1,6p' | sed 's/^/              /'; \
+			exit 1; \
+		fi; \
+	done; \
 	printf "  Grafana geomap uses hailpath-tiles, no MapTiler key.\n"
 
 .PHONY: grafana-check
@@ -84,8 +97,28 @@ verify-grafana:
 # also works before the Hailpath stack exists.
 .PHONY: tiles-prepare
 tiles-prepare:
-	$(call say,NYC OSM tiles)
-	@bash f-infra-grafana/tiles/prepare.sh "$(ENV_FILE)"
+	$(call say,NYC LION tiles)
+	@root="$(call getenv,HAILPATH_VOLUME_ROOT)"; \
+	test -n "$$root"; \
+	graph="$$root/hailpath-lion-data/routable-graph.dump"; \
+	tiles="$$root/hailpath-tiles-data"; \
+	test -s "$$graph" || { printf '%s\n' 'Run make lion-prepare first'; exit 1; }; \
+	mkdir -p "$$tiles"; \
+	chmod a+rx "$$tiles"; \
+	inputs=$$(sha256sum "$$graph" f-infra-grafana/tiles/build-lion.sh | cut -d ' ' -f1); \
+	if [ -s "$$tiles/lion.mbtiles" ] && [ -f "$$tiles/lion.inputs.sha256" ] && \
+	    [ "$$(cat "$$tiles/lion.inputs.sha256")" = "$$inputs" ]; then \
+		printf '%s\n' 'LION tiles already prepared'; exit 0; \
+	fi; \
+	HAILPATH_TILE_JOB_PASSWORD=$$(openssl rand -hex 32); \
+	export HAILPATH_TILE_JOB_PASSWORD; \
+	job=$$(mktemp -d); \
+	project="hailpath-tiles-$$(basename "$$job" | tr '[:upper:].' '[:lower:]-')"; \
+	trap 'rmdir "$$job"' EXIT; \
+	$(call bake_build,-p "$$project" -f f-infra-grafana/tiles/lion-compose.yaml --env-file "$(ENV_FILE)"); \
+	trap '$(COMPOSE) -p "$$project" -f f-infra-grafana/tiles/lion-compose.yaml --env-file "$(ENV_FILE)" down; rmdir "$$job"' EXIT; \
+	$(COMPOSE) -p "$$project" -f f-infra-grafana/tiles/lion-compose.yaml --env-file "$(ENV_FILE)" \
+		up --exit-code-from lion-tiles
 
 # Not part of make prepare, and not a default. See the script for why it
 # exists and what it costs.

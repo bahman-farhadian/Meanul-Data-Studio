@@ -13,6 +13,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 JSON_DIR = HERE / "provisioning" / "dashboards" / "json"
@@ -347,20 +348,23 @@ def check() -> list[str]:
         errors.extend(_check_live_ops_open_trips(json.loads(live_ops.read_text())))
 
     for path in JSON_DIR.glob("*.json"):
-        blob = path.read_text()
-        if '"type": "geomap"' in blob:
-            if "/styles/hailpath/" not in blob or '"type": "xyz"' not in blob:
+        dash = json.loads(path.read_text())
+        for panel in dash.get("panels") or []:
+            if panel.get("type") != "geomap":
+                continue
+            basemap = (panel.get("options") or {}).get("basemap") or {}
+            url = urlsplit((basemap.get("config") or {}).get("url") or "")
+            if (
+                basemap.get("type") != "xyz"
+                or url.scheme != "http"
+                or url.hostname != "127.0.0.1"
+                or url.path != "/styles/hailpath/{z}/{x}/{y}@2x.png"
+                or url.query
+                or url.fragment
+            ):
                 errors.append(
-                    f"{path.name}: geomap must use hailpath-tiles /styles/hailpath "
-                    "(self-hosted OSM; no MapTiler key)"
-                )
-            if "/tiles/styles/" in blob:
-                errors.append(
-                    f"{path.name}: geomap still uses HAProxy /tiles/; use the tiles host port"
-                )
-            if "maptiler" in blob.lower() or "cartocdn.com" in blob:
-                errors.append(
-                    f"{path.name}: geomap must not call a third-party tile CDN"
+                    f"{path.name} panel {panel.get('id')}: geomap must use "
+                    "the local Hailpath XYZ endpoint"
                 )
 
     marketplace = JSON_DIR / "hailpath-marketplace.json"

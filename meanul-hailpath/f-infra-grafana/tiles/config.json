@@ -8,9 +8,10 @@
     },
     "serveStaticMaps": false,
     "maxSize": 2048,
-    "tileMargin": 8,
-    "minRendererPoolSizes": [2, 1, 1],
-    "maxRendererPoolSizes": [4, 2, 1]
+    "maxScaleFactor": 2,
+    "tileMargin": 0,
+    "minRendererPoolSizes": [1, 1],
+    "maxRendererPoolSizes": [1, 1]
   },
   "styles": {
     "hailpath": {
@@ -18,8 +19,8 @@
     }
   },
   "data": {
-    "nyc": {
-      "mbtiles": "nyc.mbtiles"
+    "lion": {
+      "mbtiles": "lion.mbtiles"
     }
   }
 }

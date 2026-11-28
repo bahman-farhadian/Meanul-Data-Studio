@@ -39,9 +39,8 @@ COMPOSE  := docker compose
 # alone would miss it, and granting it unconditionally would hand every
 # build a privilege it may not have asked for.
 #
-# $(1) is the compose arguments that select what to build. Used by three
-# targets: build, lion-prepare and zone-demand-prepare. They are the only
-# places in this repository that build an image.
+# $(1) is the Compose arguments that select what to build. The stack,
+# graph, calibration and tile builds all use this helper.
 define bake_build
 plan=$$(mktemp); \
 $(COMPOSE) $(1) build --print > "$$plan" || { rm -f "$$plan"; exit 1; }; \
@@ -182,8 +181,7 @@ prepare:
 	$(call say,Fetching everything the stack needs)
 	@printf "  This is the only step that reaches outside this host. After it the\n"
 	@printf "  stack is self-contained: the containers talk to each other on %s,\n" "$(NETWORK)"
-	@printf "  and every runtime download — LION, TLC zones/trips, OSM tiles — is done\n"
-	@printf "  here, once, and cached under hailpath-lion-data and hailpath-tiles-data.\n\n"
+	@printf "  and the LION graph, TLC calibration and LION tiles are prepared and cached.\n\n"
 	@$(MAKE) --no-print-directory pull
 	@$(MAKE) --no-print-directory build
 	@$(MAKE) --no-print-directory lion-fetch
@@ -193,16 +191,10 @@ prepare:
 	@$(MAKE) --no-print-directory zone-demand-prepare
 	@$(MAKE) --no-print-directory grafana-plugin-prepare
 	@$(MAKE) --no-print-directory avro-converter-prepare
-# Tiles go last because they are the one step that can fail for a reason
-# outside this repository. osmdata.openstreetmap.de was refusing HTTPS on
-# 2026-10-23 and there is no mirror for water-polygons-split-3857.zip, so
-# the fetch burned its six retries and took the plugin and the converter
-# jars down with it - two cheap, unrelated downloads that would otherwise
-# already be on disk. Ordered this way, an outage there leaves exactly one
-# preflight failure to retry instead of three.
+# The LION tile job consumes the graph dump, so it follows lion-prepare.
 	@$(MAKE) --no-print-directory tiles-prepare
 	@printf "\n$(G)$(B)Ready.$(X) Run $(C)make up$(X) — it needs no network access.\n"
-	@printf "  Images, the LION graph, and nyc.mbtiles are on disk. make destroy keeps the last two.\n\n"
+	@printf "  Images, the LION graph, and lion.mbtiles are on disk. make destroy keeps the last two.\n\n"
 
 include z-mk/preflight.mk
 
@@ -419,7 +411,7 @@ down:
 .PHONY: destroy
 destroy:
 	@printf "$(R)$(B)This deletes the databases, the cache, the topics and the warehouse.$(X)\n"
-	@printf "  The four download directories are kept: LION, the OSM tiles, the\n"
+	@printf "  The four prepared asset directories are kept: the LION graph, tiles,\n"
 	@printf "  Grafana plugin and the Avro converter jars.\n"
 	@printf "  $(C)make nuke$(X) is what removes those downloads.\n"
 	@read -r -p "Type 'destroy' to confirm: " a; [ "$$a" = destroy ] || { echo "cancelled"; exit 1; }
@@ -427,7 +419,7 @@ destroy:
 	@$(MAKE) --no-print-directory _rm-data-tree
 	@printf "\n  Volumes gone. Every downloaded dependency was kept.\n"
 	@printf "  Next, without re-downloading: $(C)make build && make up$(X)\n"
-	@printf "  Skip $(C)make prepare$(X) unless the graph or nyc.mbtiles is missing.\n"
+	@printf "  Skip $(C)make prepare$(X) unless the graph or lion.mbtiles is missing.\n"
 
 .PHONY: nuke
 nuke:

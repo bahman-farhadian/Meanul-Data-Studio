@@ -1328,7 +1328,11 @@ def test_every_build_goes_through_the_bake_macro():
         for name, text in files.items()
         if "$(call bake_build" in text
     }
-    assert callers == {"Makefile": 1, "h-bootstrap/Makefile": 2}, callers
+    assert callers == {
+        "Makefile": 1,
+        "f-infra-grafana/Makefile": 1,
+        "h-bootstrap/Makefile": 2,
+    }, callers
 
     # Nothing may build any other way. `up --build` is the shape that
     # slipped through, so it is named explicitly.

@@ -34,6 +34,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=pgclient /usr/lib/postgresql/18/bin/pg_dump /usr/local/bin/pg_dump
+COPY --from=pgclient /usr/lib/postgresql/18/bin/pg_restore /usr/local/bin/pg_restore
 COPY --from=pgclient /usr/lib/postgresql/18/bin/psql /usr/local/bin/psql
 COPY --from=pgclient /usr/lib/postgresql/18/bin/pg_isready /usr/local/bin/pg_isready
 COPY --from=pgclient /usr/lib/x86_64-linux-gnu/libpq.so.5* /usr/lib/x86_64-linux-gnu/

@@ -46,9 +46,8 @@ services:
       CH_USER: ${CH_USER:-hailpath}
       CH_PASSWORD: ${CH_PASSWORD:?set it in f-infra-grafana/.env}
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/json/hailpath-live-ops.json
-      # OSM raster from hailpath-tiles on the published host port. HAProxy
-      # /tiles/ is gone. LION streets replace this later.
-      GF_GEOMAP_DEFAULT_BASELAYER_CONFIG: '{"type":"xyz","name":"Hailpath OSM","config":{"url":"http://127.0.0.1:${PROXY_TILES_PORT:-8080}/styles/hailpath/{z}/{x}/{y}@2x.png","attribution":"© OpenStreetMap","minZoom":0,"maxZoom":14}}'
+      # Rasterized LION roads from hailpath-tiles on the published host port.
+      GF_GEOMAP_DEFAULT_BASELAYER_CONFIG: '{"type":"xyz","name":"Hailpath LION","config":{"url":"http://127.0.0.1:${PROXY_TILES_PORT:-8080}/styles/hailpath/{z}/{x}/{y}@2x.png","attribution":"NYC Department of City Planning (LION)","minZoom":10,"maxZoom":14}}'
     ports:
       - "${PROXY_GRAFANA_PORT:-3000}:3000"
     volumes:
@@ -67,8 +66,7 @@ services:
     networks:
       - backbone
 
-  # Raster OSM for Grafana geomap. Data is the Planetiler MBTiles from
-  # `make tiles-prepare`. LION streets replace this later.
+  # Rasterized LION roads for Grafana geomap, built by make tiles-prepare.
   hailpath-tiles:
     image: ${TILESERVER_IMAGE:-maptiler/tileserver-gl:v5.7.0}
     container_name: hailpath-tiles

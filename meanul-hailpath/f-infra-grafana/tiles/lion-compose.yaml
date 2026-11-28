@@ -1,0 +1,46 @@
+services:
+  lion-tiles-pg:
+    image: ${LION_PG_IMAGE:-pgrouting/pgrouting:18-3.6-3.8.0}
+    cpus: 1
+    mem_limit: 768m
+    memswap_limit: 768m
+    environment:
+      POSTGRES_DB: lion
+      POSTGRES_PASSWORD: ${HAILPATH_TILE_JOB_PASSWORD:?set by make tiles-prepare}
+    command: ["-c", "shared_buffers=64MB", "-c", "maintenance_work_mem=64MB"]
+    tmpfs:
+      - /var/lib/postgresql:size=512m
+    volumes:
+      - ../../h-bootstrap/lion-prepare/init-extensions.sql:/docker-entrypoint-initdb.d/01-extensions.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "lion"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  lion-tiles:
+    image: hailpath/lion-tiles:0.1.0
+    build:
+      context: ../..
+      dockerfile: h-bootstrap/lion-prepare/Dockerfile
+      network: ${BUILD_NETWORK:-host}
+      args:
+        DEBIAN_IMAGE: ${DEBIAN_IMAGE:-debian:trixie-20261104-slim}
+        PG_IMAGE: ${LION_PG_IMAGE:-pgrouting/pgrouting:18-3.6-3.8.0}
+    cpus: 2
+    mem_limit: 1g
+    memswap_limit: 1g
+    depends_on:
+      lion-tiles-pg:
+        condition: service_healthy
+    entrypoint: ["bash", "/build-lion.sh"]
+    environment:
+      PGHOST: lion-tiles-pg
+      PGUSER: postgres
+      PGDATABASE: lion
+      PGPASSWORD: ${HAILPATH_TILE_JOB_PASSWORD:?set by make tiles-prepare}
+      GDAL_NUM_THREADS: "2"
+    volumes:
+      - ./build-lion.sh:/build-lion.sh:ro
+      - ${HAILPATH_VOLUME_ROOT:?set it in .env}/hailpath-lion-data:/graph:ro
+      - ${HAILPATH_VOLUME_ROOT:?set it in .env}/hailpath-tiles-data:/tiles

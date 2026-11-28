@@ -130,11 +130,11 @@
         },
         "basemap": {
           "type": "xyz",
-          "name": "Hailpath OSM",
+          "name": "Hailpath LION",
           "config": {
             "url": "http://127.0.0.1:8080/styles/hailpath/{z}/{x}/{y}@2x.png",
-            "attribution": "\u00a9 OpenStreetMap",
-            "minZoom": 0,
+            "attribution": "NYC Department of City Planning (LION)",
+            "minZoom": 10,
             "maxZoom": 14
           }
         },

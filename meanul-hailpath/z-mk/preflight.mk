@@ -79,7 +79,15 @@ preflight:
 	for i in $$($(COMPOSE) --profile init config --images 2>/dev/null | sort -u || true); do \
 		nimg=$$((nimg+1)); docker image inspect "$$i" >/dev/null 2>&1 || missingimg="$$missingimg $$i"; done; \
 	graph=$$(grep -E '^HAILPATH_VOLUME_ROOT=' $(ENV_FILE) 2>/dev/null | tail -1 | cut -d= -f2-)/hailpath-lion-data/routable-graph.dump; \
-	mbtiles=$$(grep -E '^HAILPATH_VOLUME_ROOT=' $(ENV_FILE) 2>/dev/null | tail -1 | cut -d= -f2-)/hailpath-tiles-data/nyc.mbtiles; \
+	mbtiles=$$(grep -E '^HAILPATH_VOLUME_ROOT=' $(ENV_FILE) 2>/dev/null | tail -1 | cut -d= -f2-)/hailpath-tiles-data/lion.mbtiles; \
+	tile_stamp="$${mbtiles%.mbtiles}.inputs.sha256"; \
+	if [ -s "$$graph" ] && [ -r "$$graph" ] && [ -s "$$mbtiles" ]; then \
+		inputs=$$(sha256sum "$$graph" f-infra-grafana/tiles/build-lion.sh | cut -d ' ' -f1); \
+		if [ ! -f "$$tile_stamp" ] || [ "$$(cat "$$tile_stamp")" != "$$inputs" ]; then \
+			printf "  $(R)FAIL$(X)    LION tiles are stale — run $(C)make tiles-prepare$(X)\n"; \
+			fail=1; \
+		fi; \
+	fi; \
 	gfplugin=$$(grep -E '^HAILPATH_VOLUME_ROOT=' $(ENV_FILE) 2>/dev/null | tail -1 | cut -d= -f2-)/hailpath-grafana-plugins/grafana-clickhouse-datasource; \
 	avro=$$(grep -E '^HAILPATH_VOLUME_ROOT=' $(ENV_FILE) 2>/dev/null | tail -1 | cut -d= -f2-)/hailpath-connect-plugins/confluent-avro-converter; \
 	if [ ! -d "$$gfplugin" ]; then \
@@ -90,7 +98,7 @@ preflight:
 		printf "  $(R)FAIL$(X)    Avro converter jars are missing — $(C)make avro-converter-prepare$(X)\n"; \
 		fail=1; \
 	fi; \
-	if [ "$$nimg" -gt 0 ] && [ -z "$$missingimg" ] && [ -s "$$graph" ] && [ -s "$$mbtiles" ] && [ -d "$$gfplugin" ] && [ $$(find "$$avro" -name '*.jar' 2>/dev/null | wc -l) -gt 0 ]; then \
+	if [ "$$nimg" -gt 0 ] && [ -z "$$missingimg" ] && [ -s "$$graph" ] && [ -r "$$graph" ] && [ -s "$$mbtiles" ] && [ -d "$$gfplugin" ] && [ $$(find "$$avro" -name '*.jar' 2>/dev/null | wc -l) -gt 0 ]; then \
 		printf "  $(G)ok$(X)      all %s images built; LION graph, tiles, plugin and converter are on disk\n" "$$nimg"; \
 		printf "  $(G)ok$(X)      nothing left to do needs the internet\n"; \
 	else \
@@ -101,9 +109,12 @@ preflight:
 			printf "              That is the only step that needs the internet.\n"; \
 			fail=1; \
 		fi; \
-		[ -s "$$graph" ] || printf "  $(Y)warn$(X)    the routable graph is not built yet — $(C)make lion-fetch && make lion-prepare$(X)\n"; \
+		if [ ! -s "$$graph" ] || [ ! -r "$$graph" ]; then \
+			printf "  $(R)FAIL$(X)    the routable graph is missing or unreadable — check the data path and run $(C)make lion-prepare$(X)\n"; \
+			fail=1; \
+		fi; \
 		if [ ! -s "$$mbtiles" ]; then \
-			printf "  $(R)FAIL$(X)    nyc.mbtiles is missing — Grafana maps 503/404 until $(C)make tiles-prepare$(X)\n"; \
+			printf "  $(R)FAIL$(X)    lion.mbtiles is missing — Grafana maps 503/404 until $(C)make tiles-prepare$(X)\n"; \
 			printf "              Once. make destroy keeps hailpath-tiles-data; make nuke is what deletes it.\n"; \
 			fail=1; \
 		fi; \

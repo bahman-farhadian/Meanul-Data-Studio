@@ -3,13 +3,9 @@
 # leftover tree is picked up by the next bring-up as if it were a fresh
 # volume — a half-initialised PostgreSQL is far worse than none.
 #
-# The four directories in `keep` survive, because they hold downloads rather
-# than stack state: nothing a destroy does invalidates them, and refetching
-# needs the internet, which is the fragile axis here — osmdata.openstreetmap.de
-# was down for the whole 2026-10-22/23 window. hailpath-grafana-plugins and
-# hailpath-connect-plugins were not on that list until 2026-10-23, so a destroy
-# silently undid two of `make prepare`'s ten steps and the next `make up` died
-# in preflight on both. RM_MAP=1 (make nuke) still removes everything.
+# The four directories in `keep` hold prepared assets and dependencies.
+# The routing graph and its LION tiles can be reused after a database wipe.
+# RM_MAP=1 (make nuke) removes them too.
 .PHONY: _rm-data-tree
 _rm-data-tree:
 	@root=$$(grep -E '^HAILPATH_VOLUME_ROOT=' $(ENV_FILE) 2>/dev/null | tail -1 | cut -d= -f2-); \

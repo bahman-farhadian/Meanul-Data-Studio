@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build nyc.mbtiles for tileserver-gl. Run from meanul-hailpath/ (make tiles-prepare).
+# Legacy OSM builder for nyc.mbtiles. The active make target builds LION tiles.
 #
 # Host curl for every input (same as lion-fetch). Planetiler --download inside
 # Docker failed on Dionysus: UnresolvedAddressException for

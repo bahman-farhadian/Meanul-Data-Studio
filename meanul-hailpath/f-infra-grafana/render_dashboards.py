@@ -31,15 +31,14 @@ def _tiles_xyz_url() -> str:
     return f"http://127.0.0.1:{port}/styles/hailpath/{{z}}/{{x}}/{{y}}@2x.png"
 
 
-# OSM raster from hailpath-tiles. LION streets replace this later.
-# No MapTiler, no API key, no third-party CDN.
+# LION raster from hailpath-tiles.
 LOCAL_XYZ = {
     "type": "xyz",
-    "name": "Hailpath OSM",
+    "name": "Hailpath LION",
     "config": {
         "url": _tiles_xyz_url(),
-        "attribution": "© OpenStreetMap",
-        "minZoom": 0,
+        "attribution": "NYC Department of City Planning (LION)",
+        "minZoom": 10,
         "maxZoom": 14,
     },
 }
