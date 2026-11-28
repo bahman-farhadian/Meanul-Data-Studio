@@ -12,7 +12,9 @@
 .PHONY: grafana-health
 grafana-health:
 	$(call say,Grafana)
-	@$(COMPOSE) exec -T hailpath-grafana wget -qO- http://localhost:3000/api/health 2>/dev/null || true
+	@out=$$($(COMPOSE) exec -T hailpath-grafana wget -qO- http://localhost:3000/api/health); \
+	printf '%s\n' "$$out"; \
+	printf '%s\n' "$$out" | grep -Eq '"database"[[:space:]]*:[[:space:]]*"ok"'
 	@printf "\n  Provisioned dashboards live under Dashboards → Hailpath.\n"
 	@printf "  Geomap tiles are hailpath-tiles — checked by $(C)make tiles-health$(X).\n"
 
@@ -62,33 +64,24 @@ grafana-check:
 # that it RUNS. A renamed column or a function this ClickHouse version does
 # not have is a panel that renders an error to whoever opens it first.
 #
-# stderr is folded into the captured output on purpose. clickhouse-client
-# stops at the first bad statement and exits non-zero; without 2>&1 and the
-# `|| true` the recipe would die before printing anything, which is exactly
-# how `make capacity` once failed with Error 1 and no output at all.
+# Keep the pipeline exit status while printing the last panel on SQL errors.
 .PHONY: verify-grafana
 verify-grafana:
 	$(call say,Grafana panels)
-	@out=$$(python3 f-infra-grafana/panel-probe.py \
+	@rc=0; out=$$(python3 f-infra-grafana/panel-probe.py \
 		| $(COMPOSE) exec -T hailpath-clickhouse clickhouse-client \
 			--user "$(call getenv,CH_USER)" \
 			--password "$(call getenv,CH_PASSWORD)" \
-			--database hailpath --multiquery 2>&1 || true); \
+			--database hailpath --multiquery 2>&1) || rc=$$?; \
 	printf '%s\n' "$$out"; \
-	if printf '%s' "$$out" | grep -qE 'FAIL|DB::Exception'; then \
-		printf "\n  $(R)A panel did not run, or returned nothing.$(X)\n"; \
-		printf "  clickhouse-client stops at the first bad statement, so the\n"; \
-		printf "  last panel named above is the one to look at.\n"; \
+	if [ "$$rc" -ne 0 ] || printf '%s\n' "$$out" | grep -q '^FAIL - '; then \
+		printf "\n  $(R)Grafana metric verification failed.$(X)\n"; \
 		exit 1; \
 	fi; \
-	printf "\n  $(G)Every panel ran and returned rows.$(X)\n"; \
-	printf "  This does not prove a panel RENDERS - a wrong field name in an\n"; \
-	printf "  override still needs eyes on the dashboard.\n"
+	printf "\n  $(G)Every panel met its metric contract.$(X)\n"
 
-# NYC OSM extract → OpenMapTiles MBTiles for tileserver-gl. Idempotent.
-# The script lives in tiles/prepare.sh so a missing optional .env key
-# cannot become a silent `pipefail` Error 1 (this Makefile uses bash -eu
-# -o pipefail).
+# Restore the prepared graph in a disposable Compose project so preparation
+# also works before the Hailpath stack exists.
 .PHONY: tiles-prepare
 tiles-prepare:
 	$(call say,NYC OSM tiles)

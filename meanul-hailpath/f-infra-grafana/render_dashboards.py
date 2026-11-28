@@ -301,7 +301,7 @@ def dashboard(
 # ---------------------------------------------------------------------------
 
 OPEN_STATUSES = (
-    "'requested', 'matched', 'accepted', 'en_route_pickup', 'in_progress'"
+    "'requested', 'matched', 'accepted', 'en_route_pickup', 'arrived', 'in_progress'"
 )
 
 LIVE_OPS = dashboard(
@@ -348,7 +348,7 @@ GROUP BY status
             "trip_events lag (seconds behind now)",
             "stat",
             """
-SELECT dateDiff('second', max(event_time), now()) AS lag_s
+SELECT dateDiff('second', maxOrNull(event_time), now()) AS lag_s
 FROM hailpath.trip_events
 """,
             16, 0, 8, 3,
@@ -375,7 +375,7 @@ FROM hailpath.trip_events
             "driver last-known lag (seconds behind now)",
             "stat",
             """
-SELECT dateDiff('second', max(event_time), now()) AS lag_s
+SELECT dateDiff('second', maxOrNull(event_time), now()) AS lag_s
 FROM hailpath.driver_last_known
 """,
             16, 3, 8, 3,

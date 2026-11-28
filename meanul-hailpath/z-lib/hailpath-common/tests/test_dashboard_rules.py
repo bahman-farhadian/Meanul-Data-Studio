@@ -189,7 +189,7 @@ def test_the_probe_covers_every_panel_that_carries_a_query() -> None:
         assert PROBE.main() == 0
     sql = out.getvalue()
     assert sql.count("AS panel FORMAT TSVRaw;") == expected
-    assert f"=== {expected} panels ran without error ===" in sql
+    assert sql.count(" AS failed FROM (") == expected
 
 
 def test_no_grafana_macro_survives_expansion() -> None:
@@ -205,22 +205,30 @@ def test_no_grafana_macro_survives_expansion() -> None:
         assert macro not in sql, f"{macro} was not expanded"
 
 
-def test_a_rollup_panel_may_not_be_quiet_but_a_live_one_may() -> None:
-    """The exemption is the panel's own window, not a list to maintain."""
-    assert PROBE.may_be_quiet("SELECT * FROM hailpath.trip_events WHERE event_time >= now() - INTERVAL 2 MINUTE")
-    assert PROBE.may_be_quiet("SELECT * FROM hailpath.hotspot_history WHERE zone_id = '${zone_id}'")
-    assert not PROBE.may_be_quiet(
-        "SELECT sum(completed) / sum(trips_ended) FROM hailpath.fulfilment_hourly "
-        "WHERE $__timeFilter(hour)"
-    )
+def test_open_trips_may_be_empty_and_include_arrived() -> None:
+    live = json.loads((JSON_DIR / "hailpath-live-ops.json").read_text())
+    assert "'arrived'" in live["panels"][0]["targets"][0]["rawSql"]
+    assert "count() > 0" not in dict(PROBE.checks("live-ops", 1, "status trips")).values()
+    assert "count() > 0" in dict(PROBE.checks("history", 1, "time completed_trips")).values()
 
-    marketplace = json.loads((JSON_DIR / "hailpath-marketplace.json").read_text())
-    for panel in marketplace["panels"]:
-        sql = (panel.get("targets") or [{}])[0].get("rawSql") or ""
-        assert not PROBE.may_be_quiet(sql), (
-            f"marketplace panel {panel['id']} would be exempt from the "
-            "non-empty bar; every one of them reads a rollup"
-        )
+
+def test_probe_uses_dashboard_default_time_window() -> None:
+    live = json.loads((JSON_DIR / "hailpath-live-ops.json").read_text())
+    history = json.loads((JSON_DIR / "hailpath-history.json").read_text())
+    query = "SELECT event_time FROM events WHERE $__timeFilter(event_time)"
+    start = PROBE.window_start(live)
+    assert "INTERVAL 15 MINUTE" in PROBE.expand(query, {}, start)
+    start = PROBE.window_start(history)
+    assert "INTERVAL 7 DAY" in PROBE.expand(query, {}, start)
+
+
+def test_freshness_panels_require_a_timestamp_and_bound_the_lag() -> None:
+    live = json.loads((JSON_DIR / "hailpath-live-ops.json").read_text())
+    for panel_id in (2, 3):
+        assert "maxOrNull(event_time)" in live["panels"][panel_id - 1]["targets"][0]["rawSql"]
+        rules = PROBE.checks("live-ops", panel_id, "lag_s")
+        assert ("lag_s", "countIf(isNull(lag_s)) = 0") in rules
+        assert any("lag_s >= 0 AND lag_s < 120" in rule for _, rule in rules)
 
 
 def test_the_panel_probe_is_wired_into_verification() -> None:

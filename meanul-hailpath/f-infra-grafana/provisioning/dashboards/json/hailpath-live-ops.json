@@ -49,7 +49,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT status, count() AS trips\nFROM hailpath.trip_last_status FINAL\nWHERE status IN ('requested', 'matched', 'accepted', 'en_route_pickup', 'in_progress')\nGROUP BY status\n",
+          "rawSql": "SELECT status, count() AS trips\nFROM hailpath.trip_last_status FINAL\nWHERE status IN ('requested', 'matched', 'accepted', 'en_route_pickup', 'arrived', 'in_progress')\nGROUP BY status\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
@@ -97,7 +97,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT dateDiff('second', max(event_time), now()) AS lag_s\nFROM hailpath.trip_events\n",
+          "rawSql": "SELECT dateDiff('second', maxOrNull(event_time), now()) AS lag_s\nFROM hailpath.trip_events\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
@@ -151,7 +151,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT dateDiff('second', max(event_time), now()) AS lag_s\nFROM hailpath.driver_last_known\n",
+          "rawSql": "SELECT dateDiff('second', maxOrNull(event_time), now()) AS lag_s\nFROM hailpath.driver_last_known\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
