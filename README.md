@@ -141,7 +141,7 @@ Every trip walks a status machine, and terminal outcomes are drawn from
 config-driven weights:
 
 ```
-requested -> matched -> accepted -> en_route_pickup -> in_progress -> completed
+requested -> matched -> accepted -> en_route_pickup -> arrived -> in_progress -> completed
 ```
 
 Terminal alternatives at the appropriate stages: `cancelled_by_passenger`,
@@ -162,30 +162,19 @@ system:
 
 #### Container startup procedure
 
-`docker-compose up` brings the stack up in a strict order, enforced through
-healthchecks and `depends_on: condition: service_healthy`:
+Run `make prepare` once to build the images and prepare the LION graph and
+tiles. The [Hailpath runbook](meanul-hailpath/README.md) describes each step.
 
-1. **Infrastructure** starts first: one PostgreSQL, one Redis, one Kafka
-   broker with Schema Registry and ksqlDB, Debezium Connect, one ClickHouse,
-   Grafana — each with a healthcheck.
-2. **Long-running app services** (`driver-service`, `passenger-service`,
-   `dispatch-service`, `city-service`, `clickhouse-sink`, `cache-updater`)
-   start once the infrastructure they depend on is healthy, and wait in
-   standby until the data layer is initialized.
-3. **`bootstrap` is the last container to come up**, gated on every other
-   service being healthy. It runs migrations, downloads the NYC OSM extract
-   (skipped if already cached on its volume), builds the pgRouting
-   topology, seeds reference data plus one week of historical mock activity
-   (including per-segment traffic baselines), bulk-loads that week into
-   ClickHouse, then — as its final act — sets the `system:bootstrap:done`
-   marker key in Redis and exits successfully. During this phase the stack
-   may briefly approach the server memory ceiling (see
-   [2.9](#29-resource-allocation)).
-4. The standby app services poll `system:bootstrap:done`; once it appears
-   they begin generating live activity, and from this point the whole
-   ecosystem runs purely from its configuration. The cache needs no
-   explicit preload — Debezium replays the seeded rows from the WAL and
-   `cache-updater`'s idempotent upserts fill Redis.
+1. `make up` starts PostgreSQL, Redis, Kafka, Schema Registry, ksqlDB,
+   Debezium Connect, ClickHouse, Grafana and the tile server. It applies the
+   Kafka topics, Avro schemas, ksqlDB definitions and ClickHouse DDL.
+2. Bootstrap runs the PostgreSQL migrations, restores the prepared graph,
+   seeds reference data and historical activity, loads ClickHouse and sets
+   `system:bootstrap:done` in Redis.
+3. The Makefile registers the Debezium connector and starts the live
+   services. Debezium publishes the seeded rows and subsequent changes.
+   The cache updater fills Redis from those events, and the generators
+   wait for the reference data they need.
 
 ### 2.2 High-level overview (HLD)
 
@@ -308,7 +297,7 @@ graph LR
     REDIS[("Redis")]
 
     BOOT -->|"migrations, seed, history"| SCHEMA
-    BOOT -->|"OSM import"| ROADS
+    BOOT -->|"LION graph restore"| ROADS
     DRV -->|"driver status"| SCHEMA
     PSG -->|"trip requests"| SCHEMA
     DISP -->|"route query"| ROADS
@@ -332,8 +321,8 @@ Core tables (conceptual):
 - `segment_traffic` — per-road-segment congestion factors: baseline from the
   bootstrap-seeded historical week, continuously refreshed by `city-service`
   from live streams; consumed by pgRouting as edge-cost multipliers.
-- `ways` / `ways_vertices_pgr` — pgRouting topology built from the NYC OSM
-  extract (see [2.7](#27-nyc-road-network--routing)).
+- `ways` / `ways_vertices_pgr` — pgRouting topology built from NYC LION
+  (see [2.7](#27-nyc-road-network--routing)).
 
 > **Note:** this table list is a conceptual demonstration only. The final
 > schema is settled during development against the running PostgreSQL —
@@ -412,8 +401,8 @@ graph TB
 
 | Topic | Partitions | Producer | Consumer(s) |
 | --- | --- | --- | --- |
-| `driver_location` | 12 | `driver-service` | `city-service`, `clickhouse-sink` |
-| `rider_location` | 12 | `passenger-service` | `city-service`, `clickhouse-sink` |
+| `driver_location` | 12 | `driver-service` | `clickhouse-sink` |
+| `rider_location` | 12 | `passenger-service` | `clickhouse-sink` |
 | `trip_requests` | 6 | `passenger-service` | `dispatch-service`, `clickhouse-sink` |
 | `trip_lifecycle` | 6 | `dispatch-service` | `city-service`, `clickhouse-sink` |
 | `dispatch_offers` | 6 | `dispatch-service` | `clickhouse-sink` |
@@ -474,23 +463,18 @@ graph, used to compute a real route (pickup -> drop-off) for every trip.
 The map is stored by the **PostGIS** extension and routed by the
 **pgRouting** extension:
 
-- **Source data**: an OpenStreetMap extract for New York City (e.g. via
-  Geofabrik or the OSM Overpass API), which provides accurate, freely
-  licensed street geometry and metadata for the full road network.
-- **Loading**: the `bootstrap` service downloads the extract onto a named
-  volume — **the download is skipped entirely when the file is already
-  present and checksum-valid**, so repeated `docker-compose up` runs never
-  re-fetch it — then imports it into PostgreSQL/**PostGIS** and converts it
-  into a routable topology using `osm2pgrouting` (or `osm2pgsql` +
-  pgRouting's topology functions), producing the standard pgRouting
-  `ways` / `ways_vertices_pgr` tables.
+- **Source data**: NYC Department of City Planning's LION street network.
+- **Loading**: `make lion-prepare` filters the drivable streets and builds
+  `ways` and `ways_vertices_pgr`. Bootstrap restores those tables from the
+  cached graph dump. The Grafana basemap is built from the same `ways`
+  geometry and served locally by `hailpath-tiles`.
 - **Traffic-aware best path**: routing does not use raw geometric distance
   alone. Each road segment's cost is its base travel time (length /
   segment speed) multiplied by a **congestion factor** from the
   `segment_traffic` table. The baseline factors come from the week of
   historical activity seeded by `bootstrap`; from then on `city-service`
-  continuously recomputes them from the live `driver_location` /
-  `rider_location` streams. The same trip can therefore get a different
+  updates them from recent on-trip speeds in ClickHouse's
+  `driver_last_known` table. The same trip can therefore get a different
   "best" route at rush hour than at 3 AM.
 - **Routing**: for each trip, `dispatch-service` calls pgRouting
   (`pgr_dijkstra` or `pgr_astar`) with the traffic-weighted edge costs to
@@ -604,7 +588,7 @@ tested in isolation before the next depends on it:
 | `d-` | `d-infra-debezium` | Needs `a` + `c`: CDC connector turning Postgres WAL into Kafka `cdc.*` topics. |
 | `e-` | `e-infra-clickhouse` | One ClickHouse — testable standalone (DDL, inserts); the design note says why it is one process. |
 | `f-` | `f-infra-grafana` | Datasource/provisioning against `e`; dashboards populate once services produce data. |
-| `h-` | `h-bootstrap` | Needs `a` + `b` running: migrations, OSM import/topology build, seed data, historical week, cache preload. |
+| `h-` | `h-bootstrap` | Migrations, LION graph restore, seed data, historical warehouse load and bootstrap marker. |
 | `i-` | `i-service-cache-updater` | Needs `b` + `d`: consumes `cdc.*`, proves the cache-sync loop end-to-end. |
 | `j-` | `j-service-driver` | Needs `a`, `b`, `c`, `i`: first activity generator — profiles, status, location stream. |
 | `k-` | `k-service-passenger` | Same dependencies as `j`; built second since dispatch needs both. |

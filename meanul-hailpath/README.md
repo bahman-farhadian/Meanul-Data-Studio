@@ -22,7 +22,7 @@ steps only work once an earlier one has happened.
 git clone <this repo> && cd Meanul-Data-Studio/meanul-hailpath
 make init                  # .env, the hailpath-net network, the data directories
 $EDITOR .env               # section 1: the eight passwords. Nothing else is required.
-make prepare               # pull every image, build the eleven, prepare LION + OSM tiles
+make prepare               # pull every image, build the eleven, prepare LION graph and tiles
                            # THE ONLY STEP THAT REACHES OUTSIDE THIS HOST
 
 # --- the deployment (needs no internet) -----------------------------------
@@ -44,7 +44,7 @@ make stats                 # live usage against each limit
 # --- stopping and removing ------------------------------------------------
 make stop                  # stop the containers, keep everything
 make down                  # remove the containers, keep the data
-make destroy               # remove the data too, but KEEP LION and OSM tiles
+make destroy               # remove the data too, but KEEP LION graph and tiles
 make clean                 # leave no trace: images, network, .env, graph and all
 ```
 
@@ -61,7 +61,7 @@ slow one on a first run (filtering and topology-building the whole dataset);
 every run after that restores its cached result in seconds. `make preflight`
 tells you when either is missing.
 
-**`make destroy` keeps the prepared graph and OSM tiles** on purpose — they
+**`make destroy` keeps the prepared graph and LION tiles** on purpose — they
 are slow to rebuild, and NYC's streets do not change between two test runs.
 `make clean` and `make nuke` remove them along with everything else.
 
@@ -72,7 +72,7 @@ re-downloading:
 make build && make destroy && make up
 ```
 
-Skip `make prepare` unless `routable-graph.dump` or `nyc.mbtiles` is missing.
+Skip `make prepare` unless `routable-graph.dump` or `lion.mbtiles` is missing.
 Piece f is Grafana **and** the tileserver. Geomap tiles come from
 `hailpath-tiles` on `PROXY_TILES_PORT`.
 
@@ -99,7 +99,7 @@ make lion-prepare              # the routable graph — the slow one on a first 
 make zone-demand-prepare       # demand calibration from those trip records
 make grafana-plugin-prepare    # the Grafana ClickHouse plugin
 make avro-converter-prepare    # the Debezium Avro converter jars
-make tiles-prepare             # OSM extract -> nyc.mbtiles for the Grafana basemap
+make tiles-prepare             # Prepared routing graph -> lion.mbtiles for the Grafana basemap
 ```
 
 That is the same order `make prepare` uses, and running `make prepare`
@@ -116,45 +116,17 @@ The hosts are not interchangeable and they do not fail together:
 | `tlc-trips-fetch` | TLC's CloudFront distribution | `TLC_TRIP_DATA_URL_TEMPLATE`, `TLC_TRIP_DATA_MONTH` |
 | `grafana-plugin-prepare` | grafana.com, through `grafana cli` in the Grafana image | `GRAFANA_CLICKHOUSE_PLUGIN_VERSION` |
 | `avro-converter-prepare` | `hub-downloads.confluent.io` | `AVRO_CONVERTER_VERSION` |
-| `tiles-prepare` | geofabrik.de, github.com, naciscdn.org, **osmdata.openstreetmap.de** | `GEOFABRIK_NY_PBF_URL`, `PLANETILER_JAR_URL`, `NATURAL_EARTH_URL`, `LAKE_CENTERLINES_URL`, `WATER_POLYGONS_URL` |
 
-The last two take a version, not a URL — the download address is built from
-it in `plugin-prepare.sh` and `converter-prepare.sh`. Everything else can be
-pointed somewhere else without touching code.
-
-`osmdata.openstreetmap.de` is the weak link: it is the only source for
-`water-polygons-split-3857.zip` and it has no mirror. It was refusing HTTPS
-on 2026-10-23 and `tiles-prepare` failed on it after six retries. Nothing
-else in the stack depends on that file — only the Grafana basemap does — so
-if it is down, everything above it still runs and only `make tiles-prepare`
-is left to retry.
-
-When it stays down, there is one fallback:
-
-```bash
-make tiles-water-from-image
-make tiles-prepare
-```
-
-OpenMapTiles' `import-data` image downloads that same zip at build time and
-ships the shapefile inside it. The first command repackages that copy into
-the archive Planetiler expects, writing it where `tiles-prepare` looks, so
-the second finds it already there and never calls out. Same dataset, same
-ODbL licence, same osmdata origin, and the shapefile's own `README.txt`
-travels inside the zip.
-
-**It is a snapshot, not the live file.** The command prints the date of the
-copy it found — 2026-03-12 for the pinned digest. Coastlines are the one
-layer where a few months of drift is defensible; nothing else here should
-be sourced this way. The image is `WATER_POLYGONS_IMAGE` in `.env`, pinned
-by digest so a redeploy cannot silently change the data, and nothing runs
-it automatically — `make prepare` always tries the real source first.
+`make tiles-prepare` consumes the local `routable-graph.dump`. It restores
+`ways` into a disposable PostgreSQL container and uses GDAL to build the
+LION MBTiles. The build may fetch its base image and OS packages on a cold
+machine. Grafana and the tile service use the resulting file locally.
 
 ## Deploying without outside network
 
 `make prepare` is the only step that reaches the internet: it pulls the
 pinned images, builds the eleven this repository defines, and downloads and
-prepares the LION routable graph and the OSM MBTiles for Grafana. Everything
+prepares the LION routable graph and the LION MBTiles for Grafana. Everything
 after it is local — the containers talk to each other on `hailpath-net`, and
 those downloads are already on disk, ready to restore.
 

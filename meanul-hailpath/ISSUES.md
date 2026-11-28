@@ -15,7 +15,15 @@ GEO and `driver_last_known`, not `driver_location`. Debezium cgroup
 1280m, live RSS 46%. Unused position-activity rollups deleted. DDL
 comments are engine/partition/TTL.
 
-Still open: panel-probe `rows > 0` (4.2), LION tiles (4.3).
+**Live 2026-11-28.** The v1 acceptance run used fresh databases on the
+laptop and cached LION, TLC and plugin inputs. `make verify`,
+`make tiles-health`, `make verify-walk`, and `make verify-positions`
+passed. The shared and service suite passed 135 tests. The routing check
+found 21 ended routes in the last hour, with zero off-network pickups,
+off-network dropoffs or long two-point routes. Mean route length was
+3.68 km versus a 2.64 km mean chord, with 97 vertices per route on average.
+
+All items in this list are closed.
 
 ---
 
@@ -246,10 +254,11 @@ refresh. UTC. Last-status from a small table.
 **Do:** One incident home page. Drill-down second. Accept a named
 metric, not `rows > 0`.
 
-**Status:** open. Live-ops is the incident home. `panel-probe.py` still
-treats `count() > 0` as success. That is a verify-tool change, not a
-schema leftover. Named-metric bars (lag_s, open trips) need a probe
-rewrite and a decision on which panels may be quiet.
+**Status:** done, live 2026-11-28. The probe checks named fields and
+explicit empty-result policies for all 46 targets across six dashboards.
+Both freshness panels measured 2 seconds against the 0–119 second bar.
+Open trips include `arrived` and may be empty. `make verify-grafana`
+passed as part of `make verify`.
 
 ### 4.3 Map is OSM; router is LION
 Geomap XYZ is `hailpath-tiles` OSM on `:8080`. Routing uses `ways` /
@@ -257,11 +266,13 @@ Geomap XYZ is `hailpath-tiles` OSM on `:8080`. Routing uses `ways` /
 
 **Do:** LION tiles later. Do not call OSM the product map.
 
-**Status:** open. This is a new tile build from LION, not a delete.
-`nyc.mbtiles` is OSM/Planetiler. Grafana must later draw the same
-`ways` graph cars drive. That needs a LION vector/raster tile pipeline
-and a dashboard re-render. `make destroy` keeps the OSM tiles on
-purpose.
+**Status:** done, live 2026-11-28. The builder used all 172,512 routing
+edges to produce `lion.mbtiles`. A second preparation reused the file.
+Grafana uses the LION basemap, the Midtown vector tile contains
+`ways`, and both PNG scales returned HTTP 200. Six simultaneous
+2× requests succeeded with no renderer restarts. The renderer peaked at
+about 591 MiB under its 768 MiB laptop cap. The destruction recipe retains
+`hailpath-tiles-data`.
 
 ---
 
@@ -323,4 +334,4 @@ another review file.
 4.1 home dashboard (done in source).
 5.1–5.4 Debezium RSS, Connect bind, cert skip, quality.sql (done, live).
 2.4–2.5 unused MVs and DDL journals (done).
-4.2, 4.3 still open.
+4.2–4.3 panel metrics and LION tiles (done, live).

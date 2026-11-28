@@ -1,8 +1,7 @@
 # f-infra-grafana — the live view
 
 One Grafana: `hailpath-grafana`. It is the only front end. Dashboards read
-`hailpath-clickhouse`. Tiles for geomap: `hailpath-tiles` (OSM now; LION
-later).
+`hailpath-clickhouse`. Geomaps use LION roads served by `hailpath-tiles`.
 
 Image, plugin pin, and memory are in the root `.env`. UTC.
 
@@ -14,7 +13,7 @@ Image, plugin pin, and memory are in the root `.env`. UTC.
 | `plugin-prepare.sh` | ClickHouse plugin into `hailpath-grafana-plugins`. |
 | `provisioning/datasources/clickhouse.yaml` | Native 9000 on `hailpath-clickhouse`. |
 | `provisioning/dashboards/json/*.json` | Hailpath dashboards. |
-| `tiles/` | OSM MBTiles + tileserver-gl config. |
+| `tiles/` | LION tile builder and tileserver-gl configuration. |
 | `check-dashboards.py` | Datasource uid and warehouse table names. |
 | `.env.example` | Standalone copy of the settings this piece reads. |
 
@@ -28,8 +27,18 @@ make tiles-health
 make grafana-check
 ```
 
-`make verify-grafana` runs each panel against ClickHouse. Empty tables
-fail until bootstrap writes rows.
+`make verify-grafana` runs each provisioned query against ClickHouse and
+checks its named fields. Live-ops requires both ingest lag values to be
+between 0 and 119 seconds. An empty open-trip result is valid. The probe
+declares which other targets may be empty.
+
+`make tiles-prepare` restores `ways` from `routable-graph.dump` in a
+disposable database and builds `hailpath-tiles-data/lion.mbtiles` for
+zooms 10–14. It reuses the output when the graph and builder hashes match.
+The tile data directory survives `make destroy`.
+
+Use `TILES_MEM=768m` on the laptop profile. The old 384m cap can kill the
+renderer while it draws a dense Midtown tile.
 
 ## Connecting
 

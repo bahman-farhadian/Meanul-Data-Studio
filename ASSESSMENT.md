@@ -259,8 +259,8 @@ must see that walk. A dashboard is not the proof.
 | M5 | Playhead on the broker | High-frequency telemetry is Avro on a declared topic → warehouse. OLTP last-known is a timer, not the stream | Per-tick OLTP inserts | S9; warehouse freshness |
 | M6 | Dashboards are not the score | Live-ui health is process + HTTP + “queries the warehouse tables”. Generation quality is G* and M* | Screenshot of Grafana | Version `grafana-health` / dashboard check |
 
-A version that has a map additionally scores same-origin tiles (HTTP 200
-`image/png` through the load balancer, no third-party tile CDN). A version
+A version that has a map additionally scores local tiles (HTTP 200
+`image/png` from the version’s tile endpoint, no third-party tile CDN). A version
 that does not have a map says so in its profile and skips that bar.
 
 ---
@@ -403,10 +403,11 @@ Grafana plus `hailpath-tiles` (piece f is both). Tiles on `hailpath-tiles:8080`.
 | Bar | Pass | Fail | Instrument |
 | --- | --- | --- | --- |
 | Process | Grafana `/api/health` database ok | Unhealthy | `make grafana-health` |
-| Tiles file | `nyc.mbtiles` non-empty under `HAILPATH_VOLUME_ROOT/hailpath-tiles-data` | Missing file | `make tiles-health` |
+| Tiles file | `lion.mbtiles` non-empty under `HAILPATH_VOLUME_ROOT/hailpath-tiles-data` | Missing file | `make tiles-health` |
 | Tiles container | `hailpath-tiles` health `healthy` | not running / unhealthy | `make tiles-health` |
-| Tiles HTTP | `GET hailpath-tiles:8080/styles.json` 200; PNG tile 200 `image/png` | 404 or non-PNG | `make tiles-health` |
-| Dashboards | Geomap URL contains `/tiles/styles/hailpath/` and `"type": "xyz"`; no `maptiler` / `cartocdn.com`; panels use uid `hailpath-clickhouse` and the warehouse tables | Third-party tile CDN or `*_local` | `make grafana-check` |
+| Tiles HTTP | `GET hailpath-tiles:8080/styles.json` 200, LION TileJSON exposes `ways`, and both PNG scales return 200 `image/png` | Missing routing layer, 404, or non-PNG | `make tiles-health` |
+| Panel metrics | Every target returns its expected fields and satisfies its empty-result policy. Live-ops lag is 0–119 seconds for both feeds | Query error, missing field, unexpected silence, or invalid lag | `make verify-grafana` |
+| Dashboards | Geomap URL contains `/styles/hailpath/` and `"type": "xyz"`; no `maptiler` / `cartocdn.com`; panels use uid `hailpath-clickhouse` and the warehouse tables | Third-party tile CDN or `*_local` | `make grafana-check` |
 
 `make up` starts `grafana` and `tiles` (`PIECE_F`). `make destroy` keeps
 `hailpath-tiles-data`. `make nuke` is what deletes the MBTiles.
@@ -469,7 +470,7 @@ Hotspots and `segment_traffic` updates.
 
 | Bar | Pass | Fail | Instrument |
 | --- | --- | --- | --- |
-| Process | Container not restart-looping; lag on `driver_location` may be tens of seconds, must not only grow | Restart loop; lag only growing | `make lag` group `city-service`; `make errors` |
+| Process | Container not restart-looping; consumes `trip_lifecycle` with bounded lag; reads free supply from Redis GEO and on-trip speeds from ClickHouse `driver_last_known` | Restart loop; lag only growing | `make lag` group `hailpath-city`; `make errors` |
 | Warehouse | `hailpath.hotspot_history` `newest` current on a live stack | Empty while city-service is up | `make profile` section 1 |
 
 `hot_zones: 0` at 40 req/min over 263 zones is expected (0.6 cutoff). Not a fail.
@@ -584,7 +585,8 @@ Browser tiles: hailpath-tiles `/styles/hailpath/{z}/{x}/{y}@2x.png` (and the 1×
 | GET | Pass |
 | --- | --- |
 | `hailpath-tiles:8080/styles.json` | HTTP 200 |
-| `hailpath-tiles:8080/styles/hailpath/11/602/768.png` | HTTP 200, `Content-Type` `image/png` |
+| `hailpath-tiles:8080/data/lion/11/603/769.pbf` | HTTP 200, nonempty Midtown LION vector tile |
+| `hailpath-tiles:8080/styles/hailpath/11/603/769.png` and `769@2x.png` | HTTP 200, `Content-Type` `image/png` |
 
 Fail: tiles container down; MapTiler “API KEY REQUIRED”; `maptiler` in dashboard
 JSON.
@@ -676,9 +678,9 @@ under `meanul-hailpath/`):
 | `make verify-walk` | S5, M1 unit, `j-service-driver` |
 | `make lag` | C6, `i-service-cache-updater`, `k-service-passenger`, `m-service-city`, `n-service-clickhouse-sink` |
 | `make profile` | S9, M2, M5, `j-service-driver`, `m-service-city`, `n-service-clickhouse-sink` |
-| `make help` | `make up` does not rebuild; destroy keeps LION + OSM tiles |
+| `make help` | `make up` does not rebuild; destroy keeps LION graph and tiles |
 | `make build` | Images after a code change |
-| `make destroy` | Data gone; LION + OSM tiles kept |
+| `make destroy` | Data gone; LION graph and tiles kept |
 | `make psql` | `o-service-archiver` |
 | `make errors` | `m-service-city` restart / OOM |
 
