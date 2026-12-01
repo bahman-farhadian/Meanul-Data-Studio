@@ -39,15 +39,17 @@ def test_no_driver_end_is_not_before_the_request(monkeypatch):
 
     sent = []
 
-    class Producer:
+    class Writer:
+        def __init__(self, _cursor, _topic):
+            pass
+
         def send(self, **kwargs):
             sent.append(kwargs)
 
     monkeypatch.setattr(dispatch.postgres, "write_connection", lambda: Conn())
+    monkeypatch.setattr(dispatch.outbox, "Writer", Writer)
 
     dispatch._no_driver(
-        Producer(),
-        Producer(),
         {
             "rider_id": 1,
             "dropoff_zone_id": 2,
@@ -57,7 +59,6 @@ def test_no_driver_end_is_not_before_the_request(monkeypatch):
         },
         2026100800000001,
         1,
-        tick,
         [],
         1.0,
     )

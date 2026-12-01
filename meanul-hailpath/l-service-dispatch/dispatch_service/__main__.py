@@ -21,6 +21,9 @@ import time
 from datetime import UTC, datetime
 from decimal import Decimal
 
+from confluent_kafka import KafkaException
+from redis.exceptions import RedisError
+
 from hailpath_common import config, postgres, redis_client, routing
 from hailpath_common.citygrid import CityGrid
 from hailpath_common.geo import day_period, distance_km, to_millis, utc_now
@@ -30,7 +33,7 @@ from hailpath_common.logging import get_logger, setup_logging
 from hailpath_common.money import money, money_or_none
 from hailpath_common.offers import Offer, run_chain
 
-from dispatch_service import pricing, ratings, recovery
+from dispatch_service import outbox, pricing, ratings, recovery
 from dispatch_service.trips import ActiveTrip, first_change_at, next_status
 
 log = get_logger(__name__)
@@ -55,7 +58,7 @@ UPDATE_ASSIGNED = """
            predicted_duration_s = %(predicted_duration_s)s,
            surge_multiplier = %(surge_multiplier)s,
            fare_estimate = %(fare_estimate)s,
-           matched_at = now(),
+           matched_at = %(event_at)s,
            updated_at = now()
      WHERE trip_id = %(trip_id)s
        AND status = 'requested'
@@ -65,12 +68,12 @@ UPDATE_STATUS = """
     UPDATE trips
        SET status = %(status)s,
            updated_at = now(),
-           accepted_at = CASE WHEN %(status)s = 'accepted' THEN now() ELSE accepted_at END,
-           arrived_at  = CASE WHEN %(status)s = 'arrived' THEN now() ELSE arrived_at END,
-           started_at  = CASE WHEN %(status)s = 'in_progress' THEN now() ELSE started_at END,
+           accepted_at = CASE WHEN %(status)s = 'accepted' THEN %(event_at)s ELSE accepted_at END,
+           arrived_at  = CASE WHEN %(status)s = 'arrived' THEN %(event_at)s ELSE arrived_at END,
+           started_at  = CASE WHEN %(status)s = 'in_progress' THEN %(event_at)s ELSE started_at END,
            ended_at    = CASE WHEN %(status)s IN ('completed', 'cancelled_by_passenger',
                                                   'cancelled_by_driver', 'no_driver_found')
-                              THEN now() ELSE ended_at END,
+                              THEN %(event_at)s ELSE ended_at END,
            actual_duration_s = COALESCE(%(actual_duration_s)s, actual_duration_s),
            fare_final = COALESCE(%(fare_final)s, fare_final),
            cancellation_reason = COALESCE(%(cancellation_reason)s, cancellation_reason),
@@ -147,7 +150,7 @@ def find_candidates(
     return candidates
 
 
-def announce(producer: AvroTopicProducer, trip: ActiveTrip, status: str,
+def announce(producer: outbox.Writer, trip: ActiveTrip, status: str,
              now: datetime, actual_duration_s: int | None = None,
              fare_final: Decimal | None = None,
              driver_payout: Decimal | None = None,
@@ -196,7 +199,7 @@ def announce(producer: AvroTopicProducer, trip: ActiveTrip, status: str,
     )
 
 
-def announce_offers(producer: AvroTopicProducer, trip_id: int, zone_id: int,
+def announce_offers(producer: outbox.Writer, trip_id: int, zone_id: int,
                     surge: float, offers: list[Offer], now: datetime) -> None:
     """Publish the whole offer chain: the refusals as well as the accept.
 
@@ -351,6 +354,7 @@ def main() -> int:
 
     producer = AvroTopicProducer(LIFECYCLE_TOPIC, "hailpath-dispatch")
     offer_producer = AvroTopicProducer(OFFER_TOPIC, "hailpath-dispatch")
+    producers = {LIFECYCLE_TOPIC: producer, OFFER_TOPIC: offer_producer}
     consumer = AvroTopicConsumer(
         topics=[REQUEST_TOPIC],
         group_id=config.optional("KAFKA_GROUP_ID", "hailpath-dispatch"),
@@ -373,6 +377,21 @@ def main() -> int:
     try:
         while not shutdown.requested:
             started = time.monotonic()
+            try:
+                # Do not advance trips past an event their consumers have
+                # yet to receive. A bounded pass lets shutdown interrupt replay.
+                for _ in range(max(256, max_per_tick * (max_offers + 1))):
+                    if shutdown.requested or not outbox.publish_one(producers, redis_trip, active_ttl):
+                        break
+                else:
+                    continue
+            except (KafkaException, RedisError, BufferError, TimeoutError):
+                log.warning("dispatch outbox delivery deferred", exc_info=True)
+                shutdown.wait(tick_seconds)
+                continue
+            if shutdown.requested:
+                break
+
             now = utc_now()
             period = day_period(now)
 
@@ -392,9 +411,8 @@ def main() -> int:
 
                 trip = handle_one_request(
                     request, consumer,
-                    redis_driver, redis_demand, redis_trip, producer, now, period, rng, grid,
-                    search_radius_km, base_fare, per_km, per_minute, active_ttl,
-                    offer_producer, max_offers, offer_speed_kmh,
+                    redis_driver, redis_demand, now, period, rng, grid,
+                    search_radius_km, base_fare, per_km, per_minute, max_offers, offer_speed_kmh,
                     reserved_drivers,
                 )
                 if trip is ALREADY_HANDLED or trip is None:
@@ -459,27 +477,15 @@ def main() -> int:
                     cancellation_reason = (PASSENGER_ARRIVED_REASON if previous == "arrived"
                                            else rng.choice(PASSENGER_CANCEL_REASONS))
 
-                if status not in FINISHED:
-                    # Redis before Kafka: driver-service used to consume
-                    # matched/in_progress with an empty trip_active key, skip
-                    # follow(), then ignore later events as same-leg — the
-                    # car kept walking the idle chord (axis_share 0.71).
-                    store_live_state(redis_trip, trip, now, active_ttl)
-                announce(producer, trip, status, now, actual_duration_s, fare_final,
-                         driver_payout, payment_method, cancellation_reason)
                 _write_status(
-                    trip, status, actual_duration_s, fare_final, cancellation_reason,
-                    driver_payout, payment_method,
+                    trip, previous, now, actual_duration_s, fare_final, cancellation_reason,
+                    driver_payout, payment_method, rng,
                 )
-                if status == "completed":
-                    ratings.rate_and_maintain(trip.trip_id, trip.rider_id, trip.driver_id, rng)
 
                 if status in FINISHED:
-                    # The trip is over: forget it here and let the live state
-                    # go, so nothing keeps reading a finished trip.
+                    # The outbox removes the live projection after publishing.
                     active.pop(trip.trip_id, None)
                     reserved_drivers.discard(trip.driver_id)
-                    redis_trip.delete(redis_client.trip_active_key(trip.trip_id))
 
                 log.debug(
                     "trip moved on",
@@ -531,10 +537,10 @@ def handle_one_request(request: dict, consumer, *assign_args):
     return result
 
 
-def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: AvroTopicProducer,
+def assign(request: dict, redis_driver, redis_demand,
            now: datetime, period: str, rng: random.Random, grid: CityGrid,
            search_radius_km: float, base_fare: float, per_km: float,
-           per_minute: float, active_ttl: int, offer_producer: AvroTopicProducer,
+           per_minute: float,
            max_offers: int, offer_speed_kmh: float,
            reserved_drivers: set[int] | None = None) -> ActiveTrip | None | str:
     """Give one request a driver, a route and a price.
@@ -574,7 +580,7 @@ def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: Avro
     if reserved_drivers:
         candidates = [candidate for candidate in candidates if candidate[0] not in reserved_drivers]
     if not candidates:
-        return _no_driver(producer, offer_producer, request, trip_id, zone_id, now, [], surge)
+        return _no_driver(request, trip_id, zone_id, [], surge)
 
     # The trip's own route comes BEFORE the offer chain, and the order is
     # the point rather than an optimisation. It used to come after, so a
@@ -593,7 +599,7 @@ def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: Avro
         # The two points are not connected in the imported map. Treated the
         # same as having nobody to send: the rider cannot be served.
         log.warning("no route found", extra={"trip_id": trip_id})
-        return _no_driver(producer, offer_producer, request, trip_id, zone_id, now, [], surge)
+        return _no_driver(request, trip_id, zone_id, [], surge)
     route_km, predicted_s, route_wkt = computed
 
     # The offer chain. Every driver asked is recorded, including the ones
@@ -603,7 +609,7 @@ def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: Avro
         surge, now, rng,
     )
     if winner is None:
-        return _no_driver(producer, offer_producer, request, trip_id, zone_id, now, offers, surge)
+        return _no_driver(request, trip_id, zone_id, offers, surge)
 
     driver_id, driver_lon, driver_lat = next(
         (did, lon, lat) for did, lon, lat, _, _ in candidates if did == winner
@@ -658,21 +664,24 @@ def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: Avro
                     "predicted_duration_s": predicted_s,
                     "surge_multiplier": surge,
                     "fare_estimate": estimate,
+                    "event_at": matched_at,
                 },
             )
             if cur.rowcount != 1:
                 return ALREADY_HANDLED
             write_offers(cur, trip_id, offers)
             recovery.save(cur, trip)
+            announce_offers(outbox.Writer(cur, OFFER_TOPIC), trip_id, zone_id, surge, offers, matched_at)
+            announce(
+                outbox.Writer(cur, LIFECYCLE_TOPIC, live_state_payload(trip, matched_at)),
+                trip, "matched", matched_at,
+            )
         conn.commit()
 
     # Taken out of its tier's free list at once, so no second trip can be
     # offered to this driver before driver-service notices.
     redis_driver.zrem(redis_client.geo_available_drivers_key(vehicle_type), driver_id)
 
-    store_live_state(redis_trip, trip, now, active_ttl)
-    announce_offers(offer_producer, trip_id, zone_id, surge, offers, matched_at)
-    announce(producer, trip, "matched", matched_at)
     return trip
 
 
@@ -687,8 +696,7 @@ def _as_datetime(value) -> datetime | None:
     return datetime.fromtimestamp(float(value) / 1000.0, tz=UTC)
 
 
-def _no_driver(producer: AvroTopicProducer, offer_producer: AvroTopicProducer,
-               request: dict, trip_id: int, zone_id: int, now: datetime,
+def _no_driver(request: dict, trip_id: int, zone_id: int,
                offers: list[Offer], surge: float | None) -> str | None:
     """Record and announce that nobody could take this trip.
 
@@ -698,10 +706,8 @@ def _no_driver(producer: AvroTopicProducer, offer_producer: AvroTopicProducer,
     is visible in whether the chain is empty.
     """
     requested_at = _as_datetime(request.get("requested_at"))
-    # The tick clock can be older than this request. A route earlier in the
-    # same tick holds `now` still, and the passenger stamps requested_at
-    # while that route is running. Ending the trip at `now` makes total_s
-    # negative. Offer-chain times above keep the tick clock.
+    # Routing an earlier request can hold the tick clock before this
+    # request was created. Stamp the outcome after the work.
     ended = utc_now()
     with postgres.write_connection() as conn, conn.cursor() as cur:
         cur.execute(
@@ -709,6 +715,7 @@ def _no_driver(producer: AvroTopicProducer, offer_producer: AvroTopicProducer,
             {
                 "trip_id": trip_id,
                 "status": "no_driver_found",
+                "event_at": ended,
                 "actual_duration_s": None,
                 "fare_final": None,
                 "cancellation_reason": None,
@@ -719,52 +726,54 @@ def _no_driver(producer: AvroTopicProducer, offer_producer: AvroTopicProducer,
         if cur.rowcount != 1:
             return ALREADY_HANDLED
         write_offers(cur, trip_id, offers)
-    announce_offers(offer_producer, trip_id, zone_id, surge or 1.0, offers, ended)
-    producer.send(
-        key=trip_id,
-        value={
-            "trip_id": trip_id,
-            "rider_id": request["rider_id"],
-            "driver_id": None,
-            "status": "no_driver_found",
-            "pickup_zone_id": zone_id,
-            "dropoff_zone_id": request.get("dropoff_zone_id"),
-            "passenger_count": int(request.get("passenger_count") or 1),
-            "requested_vehicle_type": request.get("requested_vehicle_type") or "economy",
-            "route_km": None,
-            "predicted_duration_s": None,
-            "actual_duration_s": None,
-            "surge_multiplier": surge,
-            "fare_estimate": None,
-            "fare_final": None,
-            "driver_payout": None,
-            "payment_method": None,
-            "cancellation_reason": None,
-            "requested_at": to_millis(requested_at) if requested_at else None,
-            "matched_at": None,
-            "accepted_at": None,
-            "arrived_at": None,
-            "started_at": None,
-            "ended_at": to_millis(ended),
-            "event_time": to_millis(ended),
-        },
-        correlation_id=trip_id,
-    )
+        announce_offers(outbox.Writer(cur, OFFER_TOPIC), trip_id, zone_id, surge or 1.0, offers, ended)
+        outbox.Writer(cur, LIFECYCLE_TOPIC).send(
+            key=trip_id,
+            value={
+                "trip_id": trip_id,
+                "rider_id": request["rider_id"],
+                "driver_id": None,
+                "status": "no_driver_found",
+                "pickup_zone_id": zone_id,
+                "dropoff_zone_id": request.get("dropoff_zone_id"),
+                "passenger_count": int(request.get("passenger_count") or 1),
+                "requested_vehicle_type": request.get("requested_vehicle_type") or "economy",
+                "route_km": None,
+                "predicted_duration_s": None,
+                "actual_duration_s": None,
+                "surge_multiplier": surge,
+                "fare_estimate": None,
+                "fare_final": None,
+                "driver_payout": None,
+                "payment_method": None,
+                "cancellation_reason": None,
+                "requested_at": to_millis(requested_at) if requested_at else None,
+                "matched_at": None,
+                "accepted_at": None,
+                "arrived_at": None,
+                "started_at": None,
+                "ended_at": to_millis(ended),
+                "event_time": to_millis(ended),
+            },
+            correlation_id=trip_id,
+        )
     return None
 
 
-def _write_status(trip: ActiveTrip, status: str, actual_duration_s: int | None,
-                  fare_final: Decimal | None, cancellation_reason: str | None = None,
-                  driver_payout: Decimal | None = None,
-                  payment_method: str | None = None) -> None:
-    """Record a status change in the database."""
+def _write_status(trip: ActiveTrip, previous: str, now: datetime, actual_duration_s: int | None,
+                  fare_final: Decimal | None, cancellation_reason: str | None,
+                  driver_payout: Decimal | None, payment_method: str | None, rng: random.Random) -> None:
+    """Commit a transition, its recovery state, and its outbound event together."""
+    status = trip.status
     with postgres.write_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                UPDATE_STATUS,
+                UPDATE_STATUS + " AND status = %(previous)s",
                 {
                     "trip_id": trip.trip_id,
                     "status": status,
+                    "previous": previous,
+                    "event_at": now,
                     "actual_duration_s": actual_duration_s,
                     "fare_final": fare_final,
                     "cancellation_reason": cancellation_reason,
@@ -772,10 +781,19 @@ def _write_status(trip: ActiveTrip, status: str, actual_duration_s: int | None,
                     "payment_method": payment_method,
                 },
             )
+            if cur.rowcount != 1:
+                raise RuntimeError(f"trip {trip.trip_id} no longer has status {previous}")
             if status in FINISHED:
                 cur.execute(recovery.REMOVE_ACTIVE, (trip.trip_id,))
             else:
                 recovery.save(cur, trip)
+            if status == "completed":
+                ratings.rate_and_maintain(cur, trip.trip_id, trip.rider_id, trip.driver_id, rng)
+            state = None if status in FINISHED else live_state_payload(trip, now)
+            announce(
+                outbox.Writer(cur, LIFECYCLE_TOPIC, state), trip, status, now,
+                actual_duration_s, fare_final, driver_payout, payment_method, cancellation_reason,
+            )
         conn.commit()
 
 

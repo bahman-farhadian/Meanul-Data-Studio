@@ -20,6 +20,7 @@ erDiagram
     live_trip_sequences
     trip_request_outbox
     dispatch_active
+    dispatch_outbox
     passengers ||--|{ trips : rider_id
     drivers ||--o{ trips : driver_id
     drivers ||--|{ vehicles : driver_id
@@ -33,4 +34,5 @@ erDiagram
     trips ||--o{ trip_request_outbox : trip_id
     trips ||--o{ dispatch_active : trip_id
     drivers ||--|{ dispatch_active : driver_id
+    trips ||--|{ dispatch_outbox : trip_id
 ```

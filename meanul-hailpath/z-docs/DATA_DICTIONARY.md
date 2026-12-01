@@ -200,6 +200,18 @@ services, Debezium, and the archiver.
 | `driver_id` | integer NOT NULL UNIQUE REFERENCES drivers(driver_id) |
 | `snapshot` | jsonb NOT NULL |
 
+### `dispatch_outbox`
+
+| Column | Type |
+| --- | --- |
+| `outbox_id` | bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY |
+| `trip_id` | bigint NOT NULL REFERENCES trips(trip_id) |
+| `topic` | text NOT NULL CHECK (topic IN ('trip_lifecycle', 'dispatch_offers')) |
+| `event_id` | uuid NOT NULL UNIQUE DEFAULT gen_random_uuid() |
+| `payload` | jsonb NOT NULL |
+| `cache_state` | jsonb |
+| `created_at` | timestamptz NOT NULL DEFAULT now() |
+
 ## Kafka topics
 
 Produced by the named service. Consumed by ksqlDB and

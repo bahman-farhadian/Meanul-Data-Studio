@@ -9,11 +9,6 @@ trip history actually says.
 
 import random
 
-from hailpath_common import postgres
-from hailpath_common.logging import get_logger
-
-log = get_logger(__name__)
-
 INSERT_RATING = """
     INSERT INTO trip_ratings (trip_id, rater_type, rating)
     VALUES (%(trip_id)s, %(rater_type)s, %(rating)s)
@@ -39,7 +34,7 @@ UPDATE_PASSENGER_RATING = """
 """
 
 
-def rate_and_maintain(trip_id: int, rider_id: int, driver_id: int, rng: random.Random) -> None:
+def rate_and_maintain(cur, trip_id: int, rider_id: int, driver_id: int, rng: random.Random) -> None:
     """Rate a just-completed trip in both directions, then refresh both averages.
 
     Most trips go fine, so most ratings cluster near the top - the same
@@ -48,13 +43,10 @@ def rate_and_maintain(trip_id: int, rider_id: int, driver_id: int, rng: random.R
     rider_gives = _star(rng)
     driver_gives = _star(rng)
 
-    with postgres.write_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(INSERT_RATING, {"trip_id": trip_id, "rater_type": "rider", "rating": rider_gives})
-            cur.execute(INSERT_RATING, {"trip_id": trip_id, "rater_type": "driver", "rating": driver_gives})
-            cur.execute(UPDATE_DRIVER_RATING, {"driver_id": driver_id})
-            cur.execute(UPDATE_PASSENGER_RATING, {"rider_id": rider_id})
-        conn.commit()
+    cur.execute(INSERT_RATING, {"trip_id": trip_id, "rater_type": "rider", "rating": rider_gives})
+    cur.execute(INSERT_RATING, {"trip_id": trip_id, "rater_type": "driver", "rating": driver_gives})
+    cur.execute(UPDATE_DRIVER_RATING, {"driver_id": driver_id})
+    cur.execute(UPDATE_PASSENGER_RATING, {"rider_id": rider_id})
 
 
 def _star(rng: random.Random) -> int:

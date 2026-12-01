@@ -184,7 +184,7 @@ def test_the_trip_route_is_computed_before_any_offer_is_made():
 
     route = body.index("computed = routing.route(")
     recorded = body.index("write_offers(cur, trip_id, offers)")
-    announced = body.index("announce_offers(offer_producer")
+    announced = body.index("announce_offers(outbox.Writer")
     chain = body.index("winner, offers = run_chain(")
 
     assert route < chain, (
@@ -194,4 +194,4 @@ def test_the_trip_route_is_computed_before_any_offer_is_made():
     assert route < recorded and route < announced, (
         "offers are persisted or announced before the route is known"
     )
-    assert recorded < body.index("recovery.save(cur, trip)") < body.index("conn.commit()") < announced
+    assert recorded < body.index("recovery.save(cur, trip)") < announced < body.index("conn.commit()")

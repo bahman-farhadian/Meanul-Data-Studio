@@ -93,8 +93,8 @@ def test_matched_at_is_after_the_route_and_not_before_the_request(monkeypatch):
             "passenger_count": 1,
             "requested_at": requested,
         },
-        Redis(), None, Redis(), None, tick, "evening", random.Random(1), None,
-        2.0, 3.0, 1.0, 0.5, 600, None, 5, 25.0,
+        Redis(), None, tick, "evening", random.Random(1), None,
+        2.0, 3.0, 1.0, 0.5, 5, 25.0,
     )
 
     assert trip is not None

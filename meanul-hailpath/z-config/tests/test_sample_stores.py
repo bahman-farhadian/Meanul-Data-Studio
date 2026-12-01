@@ -200,12 +200,6 @@ def test_replayed_accept_stays_one_row_and_commits(sample_env):
             )
         conn.commit()
 
-    published = []
-
-    class Offers:
-        def send(self, **kwargs):
-            published.append(kwargs)
-
     class Consumer:
         def __init__(self):
             self.commits = 0
@@ -224,13 +218,11 @@ def test_replayed_accept_stays_one_row_and_commits(sample_env):
             "pickup_zone_id": 1,
         },
         consumer,
-        None, None, None, None,
+        None, None,
         datetime.now(timezone.utc), "morning", random.Random(1), None,
-        1.0, 2.0, 1.0, 0.3, 60,
-        Offers(), 5, 25.0,
+        1.0, 2.0, 1.0, 0.3, 5, 25.0,
     )
     assert result == ALREADY_HANDLED
-    assert published == []
     assert consumer.commits == 1
 
     # A second chain whose sequence is new still hits the partial unique

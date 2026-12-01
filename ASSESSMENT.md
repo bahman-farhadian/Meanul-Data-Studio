@@ -304,7 +304,7 @@ This profile binds §§3–8 to shipped files and Makefile targets in
 | B1, B2, B4 | `c-infra-kafka/topics/topics.tsv` + `c-infra-kafka/schemas/*.avsc` |
 | B3 | `make verify-kafka`; `create-topics.sh` `--replication-factor 1` `min.insync.replicas=1` |
 | B5 | `make verify-cdc` (connector `nus-pg`, slot `hailpath_debezium`, plugin `pgoutput`, `wal_status` `reserved`) |
-| B7, M3 | `l-service-dispatch/dispatch_service/__main__.py`: `store_live_state` then `announce` |
+| B7, M3 | Dispatch commits its transition and outbox row together. The publisher restores the Redis projection before calling `send_confirmed` to announce the event. |
 | C3 | `hailpath_common/redis_client.py` DB 0–4 |
 | C5 | `wait_for_bootstrap` in every generator/coordinator/sink/archiver; **absent** from `i-service-cache-updater` |
 | G1 | Redis `system:bootstrap:done` = 1 via `make verify-data` |
@@ -462,7 +462,7 @@ before Kafka announce.**
 
 | Bar | Pass | Fail | Instrument |
 | --- | --- | --- | --- |
-| Order | `store_live_state` then `announce` on match and on each non-terminal status | Kafka `matched` / `in_progress` with empty `trip:{id}:active` (driver skips `follow()`, walks an idle chord) | Source `l-service-dispatch/dispatch_service/__main__.py`; live: `make verify-positions` |
+| Order | PostgreSQL transition commits, the outbox publisher writes `trip:{id}:active`, and Kafka acknowledges the event before its outbox row is removed | Kafka `matched` / `in_progress` with an empty active-trip cache, or a terminal transition that cannot be replayed after a crash | Source `l-service-dispatch/dispatch_service/outbox.py`; live: `make verify-positions` and the restart gate in `meanul-hailpath/TODO.md` |
 | On-network assignment | Last-hour trips with `route IS NOT NULL`: `pickup_off_network` = 0, `dropoff_off_network` = 0, `long_two_point_routes` = 0; `route_km` > `chord_km` when `trips` > 0 | Any off-network count > 0, or long two-point routes > 0 | `make verify-positions` |
 
 #### `m-service-city`

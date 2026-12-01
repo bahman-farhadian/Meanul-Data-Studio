@@ -774,16 +774,11 @@ def test_cache_updater_skips_bootstrap_wait():
 
 
 def test_store_live_state_before_announce_is_required():
-    dispatch = (HAILPATH / "l-service-dispatch" / "dispatch_service" / "__main__.py").read_text()
-    store = dispatch.index("def store_live_state")
-    announce = dispatch.index("def announce")
-    # Both exist; call order on the match path is store then announce.
-    match_block = dispatch[dispatch.index("store_live_state(redis_trip, trip, now, active_ttl)") :]
-    first_store = match_block.index("store_live_state")
-    first_announce = match_block.index("announce(")
-    assert first_store < first_announce
+    publisher = (HAILPATH / "l-service-dispatch" / "dispatch_service" / "outbox.py").read_text()
+    assert publisher.index("redis.set(") < publisher.index(".send_confirmed(")
+    assert publisher.index(".send_confirmed(") < publisher.index("cur.execute(ACK_EVENT")
     text = _standard()
-    assert "store_live_state" in text
+    assert "send_confirmed" in text
     assert "announce" in text
 
 
@@ -817,6 +812,9 @@ def test_archiver_prunes_every_child_of_trips():
     if "dispatch_active" in children:
         assert "FROM dispatch_active active WHERE active.trip_id = t.trip_id" in archiver
         children.remove("dispatch_active")
+    if "dispatch_outbox" in children:
+        assert "FROM dispatch_outbox pending WHERE pending.trip_id = t.trip_id" in archiver
+        children.remove("dispatch_outbox")
     missing = sorted(t for t in children if f"DELETE FROM {t} " not in archiver)
     assert missing == [], (
         f"these reference trips(trip_id) but the archiver never deletes them: {missing}"

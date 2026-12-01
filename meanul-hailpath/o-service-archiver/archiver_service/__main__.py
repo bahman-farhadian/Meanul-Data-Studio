@@ -49,6 +49,9 @@ PRUNE_BATCH_SQL = """
        AND NOT EXISTS (
            SELECT 1 FROM dispatch_active active WHERE active.trip_id = t.trip_id
        )
+       AND NOT EXISTS (
+           SELECT 1 FROM dispatch_outbox pending WHERE pending.trip_id = t.trip_id
+       )
      LIMIT %(batch_size)s
 """
 
