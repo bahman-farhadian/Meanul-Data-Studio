@@ -43,12 +43,14 @@ def test_matched_at_is_after_the_route_and_not_before_the_request(monkeypatch):
     )
     monkeypatch.setattr(dispatch, "run_chain", lambda *_a, **_k: (1, offers))
     monkeypatch.setattr(dispatch, "accept_already_stored", lambda _trip_id: False)
-    monkeypatch.setattr(dispatch, "record_offers", lambda *_a, **_k: True)
+    monkeypatch.setattr(dispatch, "write_offers", lambda *_a, **_k: None)
     monkeypatch.setattr(dispatch, "announce_offers", lambda *_a, **_k: None)
     monkeypatch.setattr(dispatch, "announce", lambda *_a, **_k: None)
     monkeypatch.setattr(dispatch, "store_live_state", lambda *_a, **_k: None)
 
     class Cursor:
+        rowcount = 1
+
         def __enter__(self):
             return self
 

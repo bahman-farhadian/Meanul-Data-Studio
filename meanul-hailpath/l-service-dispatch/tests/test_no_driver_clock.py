@@ -13,6 +13,8 @@ def test_no_driver_end_is_not_before_the_request(monkeypatch):
     monkeypatch.setattr(dispatch, "utc_now", lambda: when_closed)
 
     class Cursor:
+        rowcount = 1
+
         def __enter__(self):
             return self
 

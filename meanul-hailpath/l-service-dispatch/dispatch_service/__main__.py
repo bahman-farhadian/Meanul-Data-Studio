@@ -21,8 +21,6 @@ import time
 from datetime import UTC, datetime
 from decimal import Decimal
 
-import psycopg
-
 from hailpath_common import config, postgres, redis_client, routing
 from hailpath_common.citygrid import CityGrid
 from hailpath_common.geo import day_period, distance_km, to_millis, utc_now
@@ -60,6 +58,7 @@ UPDATE_ASSIGNED = """
            matched_at = now(),
            updated_at = now()
      WHERE trip_id = %(trip_id)s
+       AND status = 'requested'
 """
 
 UPDATE_STATUS = """
@@ -245,45 +244,23 @@ def accept_already_stored(trip_id: int) -> bool:
     return row is not None
 
 
-def record_offers(trip_id: int, offers: list[Offer]) -> bool:
-    """Keep the chain in PostgreSQL, where the live funnel is queried.
-
-    False means the accept was already stored (a replay). The caller must
-    not publish the chain again. Any other unique violation still raises.
-    """
-    if not offers:
-        return True
-    try:
-        with postgres.write_connection() as conn:
-            with conn.cursor() as cur:
-                cur.executemany(
-                    INSERT_OFFER,
-                    [
-                        {
-                            "trip_id": trip_id,
-                            "driver_id": offer.driver_id,
-                            "sequence": offer.sequence,
-                            "offered_at": offer.offered_at,
-                            "expires_at": offer.expires_at,
-                            "responded_at": offer.responded_at,
-                            "status": offer.status,
-                            "eta_seconds": offer.eta_seconds,
-                            "distance_to_pickup_m": offer.distance_to_pickup_m,
-                        }
-                        for offer in offers
-                    ],
-                )
-            conn.commit()
-    except psycopg.errors.UniqueViolation as exc:
-        name = getattr(getattr(exc, "diag", None), "constraint_name", None)
-        if name != "dispatch_offers_one_accepted_idx":
-            raise
-        log.info(
-            "accept already stored",
-            extra={"trip_id": trip_id, "constraint": name},
-        )
-        return False
-    return True
+def write_offers(cursor, trip_id: int, offers: list[Offer]) -> None:
+    """Write the offer chain in the same transaction as the trip outcome."""
+    if offers:
+        cursor.executemany(INSERT_OFFER, [
+            {
+                "trip_id": trip_id,
+                "driver_id": offer.driver_id,
+                "sequence": offer.sequence,
+                "offered_at": offer.offered_at,
+                "expires_at": offer.expires_at,
+                "responded_at": offer.responded_at,
+                "status": offer.status,
+                "eta_seconds": offer.eta_seconds,
+                "distance_to_pickup_m": offer.distance_to_pickup_m,
+            }
+            for offer in offers
+        ])
 
 
 def store_live_state(redis, trip: ActiveTrip, now: datetime, ttl_seconds: int) -> None:
@@ -597,8 +574,7 @@ def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: Avro
     if reserved_drivers:
         candidates = [candidate for candidate in candidates if candidate[0] not in reserved_drivers]
     if not candidates:
-        _no_driver(producer, offer_producer, request, trip_id, zone_id, now, [], surge)
-        return None
+        return _no_driver(producer, offer_producer, request, trip_id, zone_id, now, [], surge)
 
     # The trip's own route comes BEFORE the offer chain, and the order is
     # the point rather than an optimisation. It used to come after, so a
@@ -617,8 +593,7 @@ def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: Avro
         # The two points are not connected in the imported map. Treated the
         # same as having nobody to send: the rider cannot be served.
         log.warning("no route found", extra={"trip_id": trip_id})
-        _no_driver(producer, offer_producer, request, trip_id, zone_id, now, [], surge)
-        return None
+        return _no_driver(producer, offer_producer, request, trip_id, zone_id, now, [], surge)
     route_km, predicted_s, route_wkt = computed
 
     # The offer chain. Every driver asked is recorded, including the ones
@@ -627,15 +602,8 @@ def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: Avro
         [(driver_id, eta, metres) for driver_id, _, _, eta, metres in candidates],
         surge, now, rng,
     )
-    if not record_offers(trip_id, offers):
-        return ALREADY_HANDLED
-    announce_offers(offer_producer, trip_id, zone_id, surge, offers, now)
-
     if winner is None:
-        # Everybody refused or let it lapse. This is a real outcome with a
-        # real cause behind it now, not a shortcut: the chain is on record.
-        _no_driver(producer, offer_producer, request, trip_id, zone_id, now, [], surge)
-        return None
+        return _no_driver(producer, offer_producer, request, trip_id, zone_id, now, offers, surge)
 
     driver_id, driver_lon, driver_lat = next(
         (did, lon, lat) for did, lon, lat, _, _ in candidates if did == winner
@@ -666,7 +634,7 @@ def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: Avro
         surge_multiplier=surge,
         fare_estimate=estimate,
         status="matched",
-        next_change_at=first_change_at(now, rng),
+        next_change_at=first_change_at(matched_at, rng),
         passenger_count=int(request.get("passenger_count") or 1),
         requested_vehicle_type=vehicle_type,
         requested_at=_as_datetime(request.get("requested_at")),
@@ -692,6 +660,9 @@ def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: Avro
                     "fare_estimate": estimate,
                 },
             )
+            if cur.rowcount != 1:
+                return ALREADY_HANDLED
+            write_offers(cur, trip_id, offers)
             recovery.save(cur, trip)
         conn.commit()
 
@@ -700,7 +671,8 @@ def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: Avro
     redis_driver.zrem(redis_client.geo_available_drivers_key(vehicle_type), driver_id)
 
     store_live_state(redis_trip, trip, now, active_ttl)
-    announce(producer, trip, "matched", now)
+    announce_offers(offer_producer, trip_id, zone_id, surge, offers, matched_at)
+    announce(producer, trip, "matched", matched_at)
     return trip
 
 
@@ -717,7 +689,7 @@ def _as_datetime(value) -> datetime | None:
 
 def _no_driver(producer: AvroTopicProducer, offer_producer: AvroTopicProducer,
                request: dict, trip_id: int, zone_id: int, now: datetime,
-               offers: list[Offer], surge: float | None) -> None:
+               offers: list[Offer], surge: float | None) -> str | None:
     """Record and announce that nobody could take this trip.
 
     `offers` is the chain that got here when there was one. An unmatched
@@ -725,14 +697,29 @@ def _no_driver(producer: AvroTopicProducer, offer_producer: AvroTopicProducer,
     can be counted, and the reason - nobody in range, or everybody said no -
     is visible in whether the chain is empty.
     """
-    if offers and record_offers(trip_id, offers):
-        announce_offers(offer_producer, trip_id, zone_id, surge or 1.0, offers, now)
     requested_at = _as_datetime(request.get("requested_at"))
     # The tick clock can be older than this request. A route earlier in the
     # same tick holds `now` still, and the passenger stamps requested_at
     # while that route is running. Ending the trip at `now` makes total_s
     # negative. Offer-chain times above keep the tick clock.
     ended = utc_now()
+    with postgres.write_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            UPDATE_STATUS + " AND status = 'requested'",
+            {
+                "trip_id": trip_id,
+                "status": "no_driver_found",
+                "actual_duration_s": None,
+                "fare_final": None,
+                "cancellation_reason": None,
+                "driver_payout": None,
+                "payment_method": None,
+            },
+        )
+        if cur.rowcount != 1:
+            return ALREADY_HANDLED
+        write_offers(cur, trip_id, offers)
+    announce_offers(offer_producer, trip_id, zone_id, surge or 1.0, offers, ended)
     producer.send(
         key=trip_id,
         value={
@@ -763,21 +750,7 @@ def _no_driver(producer: AvroTopicProducer, offer_producer: AvroTopicProducer,
         },
         correlation_id=trip_id,
     )
-    with postgres.write_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                UPDATE_STATUS,
-                {
-                    "trip_id": trip_id,
-                    "status": "no_driver_found",
-                    "actual_duration_s": None,
-                    "fare_final": None,
-                    "cancellation_reason": None,
-                    "driver_payout": None,
-                    "payment_method": None,
-                },
-            )
-        conn.commit()
+    return None
 
 
 def _write_status(trip: ActiveTrip, status: str, actual_duration_s: int | None,

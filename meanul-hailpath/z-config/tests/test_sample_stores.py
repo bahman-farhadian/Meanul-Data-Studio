@@ -234,8 +234,8 @@ def test_replayed_accept_stays_one_row_and_commits(sample_env):
     assert consumer.commits == 1
 
     # A second chain whose sequence is new still hits the partial unique
-    # index. That rejection must come back as "already stored", not an
-    # exception, and must not add another accepted row.
+    # index. That rejection rolls back the containing transaction.
+    from psycopg.errors import UniqueViolation
     from hailpath_common.offers import Offer
 
     now = datetime.now(timezone.utc)
@@ -250,9 +250,11 @@ def test_replayed_accept_stays_one_row_and_commits(sample_env):
         expires_at=now + timedelta(seconds=20),
         responded_at=now,
     )
-    from dispatch_service.__main__ import record_offers
+    from dispatch_service.__main__ import write_offers
 
-    assert record_offers(trip_id, [second]) is False
+    with pytest.raises(UniqueViolation):
+        with postgres.write_connection() as conn, conn.cursor() as cur:
+            write_offers(cur, trip_id, [second])
     row = None
     with postgres.write_connection() as conn:
         row = postgres.fetch_one(
