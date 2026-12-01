@@ -1,6 +1,6 @@
 # Schema review — archive
 
-Open work is [ISSUES.md](../ISSUES.md). This file is historical.
+Open work is in [TODO.md](../TODO.md). This file is historical.
 
 Step 2 of the old `TODO.md`. Writing only; no server time, no code.
 
