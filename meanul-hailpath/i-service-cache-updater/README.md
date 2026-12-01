@@ -41,6 +41,10 @@ would be a service waiting for itself.
 got only once Redis has accepted the batch. A crash in between repeats a few
 changes, which is harmless here. Saving first would lose them, which is not.
 
+A batch flushes when it reaches the size limit or the oldest queued change
+reaches `CACHE_FLUSH_SECONDS`. The timer runs during quiet Kafka polls.
+Deletes and tombstones use the same deadline and batch limit.
+
 ## How the cache fills itself
 
 Nobody preloads Redis. When the connector is registered after `h-bootstrap`,
@@ -84,14 +88,7 @@ The important question is not "is it running" but "is it keeping up".
 docker compose exec hailpath-kafka /opt/kafka/bin/kafka-consumer-groups.sh \
   --bootstrap-server hailpath-kafka:9092 --describe --group cache-updater
 
-# a change in the database should appear in Redis within a second or two
-docker compose exec hailpath-postgres psql -U postgres -c \
-  "UPDATE drivers SET rating = 4.9 WHERE driver_id = 1;"
-
-docker compose exec hailpath-redis redis-cli get driver:1
-
-# how many keys of each kind the cache holds
-docker compose exec hailpath-redis redis-cli --scan --pattern 'driver:*' | wc -l
+make verify-cdc
 ```
 
 If the value in Redis does not change, check the connector first — this

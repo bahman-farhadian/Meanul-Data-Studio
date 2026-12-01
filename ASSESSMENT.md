@@ -435,6 +435,7 @@ Applies `cdc.*` to Redis. Does not wait for bootstrap.
 | --- | --- | --- | --- |
 | Lag | `make lag` group `cache-updater`: LAG near 0 after snapshot drain | LAG only growing | `make lag` |
 | Keys | db 1 and db 2 non-zero after snapshot | db 1 = 0 | `make verify-data` |
+| Quiet batch | A lone change flushes on its configured timer and the Kafka offset advances after the Redis write | A pending change requires another Kafka message to become visible | `make verify-sample` |
 
 #### `j-service-driver`
 

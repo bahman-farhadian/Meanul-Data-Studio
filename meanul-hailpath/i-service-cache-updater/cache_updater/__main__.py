@@ -22,8 +22,9 @@ which is harmless here; committing first would lose it, which is not.
 """
 
 import json
+import math
 import sys
-import time
+from time import monotonic
 
 from hailpath_common import config, redis_client
 from hailpath_common.kafka import AvroTopicConsumer
@@ -79,6 +80,8 @@ def main() -> int:
     topics = list(TOPIC_MAP)
     batch_size = config.integer("CACHE_BATCH_SIZE", 500)
     flush_seconds = config.number("CACHE_FLUSH_SECONDS", 2.0)
+    if batch_size <= 0 or not math.isfinite(flush_seconds) or flush_seconds <= 0:
+        raise ValueError("CACHE_BATCH_SIZE and CACHE_FLUSH_SECONDS must be positive and finite")
 
     # One connection and one pipeline per db this service writes to - it is
     # the only one that spans every domain, so it is the only one that
@@ -96,73 +99,76 @@ def main() -> int:
 
     log.info("watching the change stream", extra={"topics": topics, "dbs": dbs})
 
-    pending: dict[int, int] = {db: 0 for db in dbs}
+    try:
+        applied, skipped = consume(consumer, pipelines, shutdown, batch_size, flush_seconds)
+    finally:
+        consumer.close()
+    log.info("stopped", extra={"applied": applied, "skipped": skipped})
+    return 0
+
+
+def consume(consumer, pipelines: dict, shutdown: Shutdown,
+            batch_size: int, flush_seconds: float) -> tuple[int, int]:
+    pending_dbs = set()
+    pending = 0
     applied = 0
     skipped = 0
-    last_flush = time.monotonic()
+    deadline = None
 
     def flush() -> None:
-        nonlocal last_flush
-        total = sum(pending.values())
-        if total:
-            # Every db's pipeline is sent before the Kafka offset moves, so
-            # a crash between two dbs' flushes just repeats both on retry -
-            # the same replay-safety the single-db version relied on.
-            for db in dbs:
-                if pending[db]:
-                    pipelines[db].execute()
-                    pending[db] = 0
-            consumer.commit()
-            log.info("applied to cache", extra={"changes": total, "total": applied})
-        last_flush = time.monotonic()
+        nonlocal pending, deadline
+        if not pending:
+            return
+        for db in pending_dbs:
+            pipelines[db].execute()
+        consumer.commit()
+        log.info("applied to cache", extra={"changes": pending, "total": applied})
+        pending_dbs.clear()
+        pending = 0
+        deadline = None
 
-    try:
-        for topic, message_key, value in consumer.messages(lambda: shutdown.requested):
-            # A message with no value is a tombstone: Debezium's marker that
-            # the row is gone. It arrives right after the delete itself.
-            if value is None:
-                found = key_for(topic, message_key, None)
-                if found:
-                    target, db = found
-                    pipelines[db].delete(target)
-                    pending[db] += 1
-                    applied += 1
-                continue
-
-            operation = value.get("op")
-            row = value.get("after") or value.get("before")
-            found = key_for(topic, message_key, row)
-
-            if found is None:
-                # A table nobody caches. Counted, not logged per message: at
-                # snapshot time that would be thousands of identical lines.
-                skipped += 1
-                continue
-
-            target, db = found
-            if operation == DELETE_OPERATION:
-                pipelines[db].delete(target)
-            elif operation in WRITE_OPERATIONS and value.get("after"):
-                # The whole row, as it now is. Writing the full state rather
-                # than a change is what makes a replay harmless.
-                pipelines[db].set(target, json.dumps(value["after"], default=str))
-            else:
-                skipped += 1
-                continue
-
-            pending[db] += 1
-            applied += 1
-
-            if sum(pending.values()) >= batch_size or (time.monotonic() - last_flush) >= flush_seconds:
+    while not shutdown.requested:
+        timeout = 1.0
+        if deadline is not None:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
                 flush()
+                continue
+            timeout = min(timeout, remaining)
+        message = consumer.poll_once(timeout=timeout)
+        if message is None:
+            continue
+        db = queue_change(pipelines, *message)
+        if db is None:
+            skipped += 1
+            continue
+        if deadline is None:
+            deadline = monotonic() + flush_seconds
+        pending_dbs.add(db)
+        pending += 1
+        applied += 1
+        if pending >= batch_size:
+            flush()
 
-    finally:
-        # Whatever is in hand belongs in Redis before the process ends.
-        flush()
-        consumer.close()
-        log.info("stopped", extra={"applied": applied, "skipped": skipped})
+    # A failed poll, decode or Redis insert bypasses this commit. Kafka
+    # can replay the uncommitted changes when the updater restarts.
+    flush()
+    return applied, skipped
 
-    return 0
+
+def queue_change(pipelines: dict, topic: str, message_key, value: dict | None) -> int | None:
+    row = None if value is None else value.get("after") or value.get("before")
+    found = key_for(topic, message_key, row)
+    if found is None:
+        return None
+    target, db = found
+    if value is None or value.get("op") == DELETE_OPERATION:
+        pipelines[db].delete(target)
+    elif value.get("op") in WRITE_OPERATIONS and value.get("after"):
+        pipelines[db].set(target, json.dumps(value["after"], default=str))
+    else:
+        return None
+    return db
 
 
 if __name__ == "__main__":

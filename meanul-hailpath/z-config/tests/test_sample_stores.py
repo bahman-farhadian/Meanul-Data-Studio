@@ -185,6 +185,39 @@ def test_stalled_replication_slot_retains_generated_wal(sample_env):
     }, indent=2) + "\n")
 
 
+def test_quiet_cdc_batch_reaches_redis_at_the_flush_deadline(sample_env, monkeypatch):
+    from cache_updater import __main__ as updater
+    from hailpath_common import redis_client
+
+    clock = [0.0]
+    shutdown = SimpleNamespace(requested=False)
+    trip_id = 2026091800000097
+    trip = {"trip_id": trip_id, "status": "requested"}
+    key = redis_client.trip_key(trip_id)
+    db = redis_client.DB_TRIP
+    redis = redis_client.primary(db)
+    consumer = Mock()
+    monkeypatch.setattr(updater, "monotonic", lambda: clock[0])
+
+    def poll(timeout):
+        if consumer.poll_once.call_count == 1:
+            return "cdc.trips", {"trip_id": trip_id}, {"op": "c", "after": trip}
+        assert redis.get(key) is None
+        clock[0] += timeout
+        return None
+
+    def commit():
+        assert clock[0] == pytest.approx(0.25)
+        assert json.loads(redis.get(key)) == trip
+        shutdown.requested = True
+
+    consumer.poll_once.side_effect = poll
+    consumer.commit.side_effect = commit
+    assert updater.consume(consumer, {db: redis.pipeline()}, shutdown, 5, 0.25) == (1, 0)
+    assert consumer.poll_once.call_count == 2
+    consumer.commit.assert_called_once()
+
+
 def test_seed_resumes_between_clickhouse_destinations(warehouse, monkeypatch):
     from bootstrap import checkpoint, settings
     from bootstrap.warehouse import Destination, HOTSPOT_COLUMNS
