@@ -253,6 +253,27 @@ def test_warehouse_totals_survive_replay_after_offset_commit_failure(warehouse, 
         warehouse.command("SYSTEM START MERGES hailpath.trip_events")
 
 
+def test_traffic_uses_only_fresh_on_trip_speed_samples(warehouse):
+    from city_service.supply import LAST_KNOWN_SPEEDS_SQL
+
+    now = datetime.now(timezone.utc)
+    rows = [
+        (251, "on_trip", 251, 20.0, now - timedelta(seconds=5)),
+        (252, "on_trip", 252, 22.0, now - timedelta(minutes=5)),
+        (253, "on_trip", 253, 24.0, now + timedelta(minutes=5)),
+        (254, "on_trip", 254, 26.0, now - timedelta(seconds=10)),
+        (254, "idle", 254, 28.0, now - timedelta(seconds=5)),
+    ]
+    warehouse.insert(
+        "hailpath.driver_last_known", rows,
+        column_names=["driver_id", "status", "zone_id", "speed_kmh", "event_time"],
+    )
+    readings = warehouse.query(
+        LAST_KNOWN_SPEEDS_SQL, parameters={"max_age_seconds": 60},
+    ).result_rows
+    assert [row for row in readings if 251 <= row[0] <= 254] == [(251, 20.0)]
+
+
 def _metres_to_ways(lat: float, lon: float) -> float:
     from hailpath_common import postgres
 

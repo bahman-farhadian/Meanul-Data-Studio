@@ -36,8 +36,10 @@ Where the two numbers come from:
 
 ## How traffic factors are worked out
 
-Last on-trip speed per driver is read from `hailpath.driver_last_known`
-on the traffic clock. Averaged per zone, that gives:
+The traffic tick reads each driver's latest row from
+`hailpath.driver_last_known`. On-trip speeds qualify when their UTC
+event time is within the configured sample age and at or before the
+query time. Averaged per zone, that gives:
 
 ```
 congestion_factor = free_flow_speed / observed_speed
@@ -54,8 +56,8 @@ things keep it sane:
   with every reading would make routing unstable, and two identical trips a
   minute apart would get different answers.
 
-A zone with no speed reports is skipped entirely, keeping the baseline
-`h-bootstrap` seeded rather than being handed a guess.
+A zone without qualifying speeds keeps its existing factor. A failed
+warehouse read skips the traffic update until the next tick.
 
 ## Everything is held in memory
 
@@ -92,6 +94,7 @@ path itself moves with the traffic.
 | --- | --- | --- |
 | `CITY_SCORE_SECONDS` | `30.0` | How often demand scores are published. |
 | `CITY_TRAFFIC_UPDATE_MINUTES` | `5.0` | How often routing costs are refreshed. |
+| `CITY_TRAFFIC_SAMPLE_MAX_AGE_SECONDS` | `60` | Maximum event age for an on-trip speed sample. |
 | `HOTSPOT_TTL_SECONDS` | `21600` | How long a score stays valid — six hours, one period. |
 | `HOTSPOT_SCORE_THRESHOLD` | `0.6` | The score at which a zone counts as hot. |
 | `CITY_*` (grid) | a box around New York | Must match every other component. |

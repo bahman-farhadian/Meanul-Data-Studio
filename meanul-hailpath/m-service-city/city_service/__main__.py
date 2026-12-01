@@ -80,6 +80,9 @@ def main() -> int:
 
     score_seconds = config.number("CITY_SCORE_SECONDS", 30.0)
     traffic_minutes = config.number("CITY_TRAFFIC_UPDATE_MINUTES", 5.0)
+    speed_max_age = config.integer("CITY_TRAFFIC_SAMPLE_MAX_AGE_SECONDS", 60)
+    if speed_max_age <= 0:
+        raise ValueError("CITY_TRAFFIC_SAMPLE_MAX_AGE_SECONDS must be positive")
     hotspot_ttl = config.integer("HOTSPOT_TTL_SECONDS", redis_client.HOTSPOT_TTL_SECONDS)
     hotspot_threshold = config.number("HOTSPOT_SCORE_THRESHOLD", 0.6)
 
@@ -162,11 +165,15 @@ def main() -> int:
                 if now_monotonic - last_traffic >= traffic_minutes * 60:
                     last_traffic = now_monotonic
                     try:
-                        rows = clickhouse.client().query(LAST_KNOWN_SPEEDS_SQL).result_rows
-                        apply_last_known_speeds(zones, rows)
+                        rows = clickhouse.client().query(
+                            LAST_KNOWN_SPEEDS_SQL,
+                            parameters={"max_age_seconds": speed_max_age},
+                        ).result_rows
                     except Exception:
-                        log.exception("last-known speeds unread; traffic uses existing samples")
-                    _update_traffic(zones, traffic_producer)
+                        log.exception("last-known speeds unread; traffic update skipped")
+                    else:
+                        apply_last_known_speeds(zones, rows)
+                        _update_traffic(zones, traffic_producer)
             except Exception:
                 # Confirmed live: a single QueryCanceled on UPDATE_TRAFFIC
                 # (statement_timeout=30s vs ST_Intersects over 172k ways)

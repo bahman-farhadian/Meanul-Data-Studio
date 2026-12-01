@@ -11,9 +11,12 @@ from hailpath_common import redis_client
 from city_service.counters import ZoneCounter
 
 LAST_KNOWN_SPEEDS_SQL = """
+WITH now64(3, 'UTC') AS observed_at
 SELECT zone_id, speed_kmh
 FROM hailpath.driver_last_known FINAL
 WHERE status = 'on_trip' AND speed_kmh > 1
+  AND event_time >= observed_at - toIntervalSecond({max_age_seconds:UInt32})
+  AND event_time <= observed_at
 """
 
 
