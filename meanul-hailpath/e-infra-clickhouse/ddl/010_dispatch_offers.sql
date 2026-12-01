@@ -21,9 +21,9 @@ CREATE TABLE IF NOT EXISTS hailpath.dispatch_offers
     event_date           Date MATERIALIZED toDate(offered_at)
 )
 ENGINE = ReplacingMergeTree(event_time)
-PARTITION BY event_date
+PARTITION BY toYYYYMM(event_date)
 ORDER BY (event_id)
-TTL event_date + INTERVAL 30 DAY;
+TTL event_date + INTERVAL 365 DAY;
 
 CREATE TABLE IF NOT EXISTS hailpath.dispatch_funnel_hourly
 (
@@ -43,22 +43,3 @@ CREATE TABLE IF NOT EXISTS hailpath.dispatch_funnel_hourly
 ENGINE = SummingMergeTree
 PARTITION BY toYYYYMM(hour)
 ORDER BY (hour, pickup_zone_id);
-
-CREATE MATERIALIZED VIEW IF NOT EXISTS hailpath.dispatch_funnel_hourly_mv
-TO hailpath.dispatch_funnel_hourly
-AS
-SELECT
-    toStartOfHour(offered_at)                          AS hour,
-    pickup_zone_id,
-    count()                                            AS offers_made,
-    countIf(status = 'accepted')                       AS offers_accepted,
-    countIf(status = 'declined')                       AS offers_declined,
-    countIf(status = 'expired')                        AS offers_expired,
-    countIf(status = 'cancelled')                      AS offers_cancelled,
-    sum(ifNull(eta_seconds, 0))                        AS eta_seconds_sum,
-    countIf(eta_seconds IS NOT NULL)                   AS eta_offers,
-    sumIf(ifNull(eta_seconds, 0), status = 'accepted') AS accepted_eta_sum,
-    sum(ifNull(response_s, 0))                         AS response_s_sum,
-    countIf(response_s IS NOT NULL)                    AS responses
-FROM hailpath.dispatch_offers
-GROUP BY hour, pickup_zone_id;

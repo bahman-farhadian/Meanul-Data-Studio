@@ -48,9 +48,9 @@ CREATE TABLE IF NOT EXISTS hailpath.trip_facts
     event_date              Date MATERIALIZED toDate(event_time)
 )
 ENGINE = ReplacingMergeTree(event_time)
-PARTITION BY event_date
+PARTITION BY toYYYYMM(event_date)
 ORDER BY trip_id
-TTL event_date + INTERVAL 30 DAY;
+TTL event_date + INTERVAL 365 DAY;
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS hailpath.trip_facts_mv
 TO hailpath.trip_facts
@@ -110,22 +110,3 @@ CREATE TABLE IF NOT EXISTS hailpath.fulfilment_hourly
 ENGINE = SummingMergeTree
 PARTITION BY toYYYYMM(hour)
 ORDER BY (hour, pickup_zone_id);
-
-CREATE MATERIALIZED VIEW IF NOT EXISTS hailpath.fulfilment_hourly_mv
-TO hailpath.fulfilment_hourly
-AS
-SELECT
-    toStartOfHour(ifNull(requested_at, event_time))      AS hour,
-    pickup_zone_id,
-    count()                                              AS trips_ended,
-    countIf(final_status = 'completed')                  AS completed,
-    countIf(final_status = 'cancelled_by_passenger')     AS cancelled_by_passenger,
-    countIf(final_status = 'cancelled_by_driver')        AS cancelled_by_driver,
-    countIf(final_status = 'no_driver_found')            AS no_driver_found,
-    sum(cancelled_after_arrival)                         AS cancelled_after_arrival,
-    sum(ifNull(toUInt64(greatest(match_s, 0)), 0))       AS match_s_sum,
-    countIf(match_s IS NOT NULL)                         AS matched_trips,
-    sum(ifNull(toUInt64(greatest(wait_s, 0)), 0))        AS wait_s_sum,
-    countIf(wait_s IS NOT NULL)                          AS waited_trips
-FROM hailpath.trip_facts
-GROUP BY hour, pickup_zone_id;

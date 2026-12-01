@@ -8,9 +8,16 @@ availability. There is nothing to coordinate.
 
 Query names are the tables (`hailpath.trip_events`,
 `hailpath.driver_positions`). There is no `*_local` table. Raw streams
-are `MergeTree`. Rollups are `SummingMergeTree`, `AggregatingMergeTree`,
-or `ReplacingMergeTree(event_time)`. `ch-ddl-init` applies `ddl/` against
-this one server.
+use `MergeTree` or `ReplacingMergeTree` as appropriate for their event
+identity. Rollups use `SummingMergeTree` or `AggregatingMergeTree`.
+`ch-ddl-init` applies `ddl/` against this one server.
+
+On a fresh volume, trip and offer rollups rebuild once a minute from
+`trip_facts FINAL` and `dispatch_offers FINAL`, which resolve duplicates
+before aggregation. Refreshes are staggered and each target is
+replaced on a successful refresh. Trend panels use the 365-day TTL on
+the source facts. Existing volumes require an explicit view migration
+and preservation of totals from before the available source history.
 
 Container and server memory come from `.env` (`CH_MEM`,
 `CH_MAX_SERVER_MEMORY`, `CH_MAX_QUERY_MEMORY`) so the cgroup and the

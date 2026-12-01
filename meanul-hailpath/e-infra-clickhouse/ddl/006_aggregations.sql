@@ -12,18 +12,6 @@ ENGINE = AggregatingMergeTree
 PARTITION BY toYYYYMM(hour)
 ORDER BY (hour, pickup_zone_id);
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS hailpath.trip_duration_percentiles_hourly_mv
-TO hailpath.trip_duration_percentiles_hourly
-AS
-SELECT
-    toStartOfHour(event_time)          AS hour,
-    pickup_zone_id,
-    quantileState(0.5)(actual_duration_s)  AS p50_state,
-    quantileState(0.95)(actual_duration_s) AS p95_state
-FROM hailpath.trip_events
-WHERE status = 'completed'
-GROUP BY hour, pickup_zone_id;
-
 CREATE TABLE IF NOT EXISTS hailpath.active_entities_hourly
 (
     hour         DateTime('UTC'),

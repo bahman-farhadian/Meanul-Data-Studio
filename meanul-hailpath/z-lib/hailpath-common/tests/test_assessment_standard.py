@@ -620,6 +620,34 @@ def test_one_clickhouse_merge_tree():
 
 
 
+def test_business_rollups_replace_totals_from_canonical_rows():
+    ddl = HAILPATH / "e-infra-clickhouse" / "ddl"
+    views = {}
+    for path in ddl.glob("*.sql"):
+        for definition in path.read_text().split(";"):
+            match = re.search(
+                r"CREATE MATERIALIZED VIEW IF NOT EXISTS hailpath\.(\w+)",
+                definition,
+            )
+            if match:
+                views.setdefault(match[1], []).append(definition)
+
+    sources = {
+        "trip_stats_hourly": "trip_facts",
+        "trip_stats_daily": "trip_facts",
+        "od_matrix_daily": "trip_facts",
+        "trip_duration_percentiles_hourly": "trip_facts",
+        "fulfilment_hourly": "trip_facts",
+        "dispatch_funnel_hourly": "dispatch_offers",
+    }
+    for target, source in sources.items():
+        (definition,) = views[f"{target}_mv"]
+        assert "REFRESH EVERY" in definition
+        assert "APPEND" not in definition
+        assert f"TO hailpath.{target}\n" in definition
+        assert f"FROM hailpath.{source} FINAL\n" in definition
+
+
 def test_one_postgres_and_no_patroni():
     """The database is one process. Debezium tails that process."""
     compose = (HAILPATH / "a-infra-postgres" / "docker-compose.yaml").read_text()
