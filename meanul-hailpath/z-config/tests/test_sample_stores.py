@@ -14,8 +14,11 @@ import secrets
 import subprocess
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -27,7 +30,9 @@ SCRATCH = Path(os.environ.get("HAILPATH_SAMPLE_SCRATCH", "/tmp/grok-goal-9d807b4
 PROJECT = "hailpath-goal-sample"
 
 
-def _compose(*args: str, env: dict | None = None, check: bool = True) -> subprocess.CompletedProcess:
+def _compose(
+    *args: str, env: dict | None = None, check: bool = True, stdin: str | None = None
+) -> subprocess.CompletedProcess:
     cmd = [
         "docker", "compose",
         "-p", PROJECT,
@@ -39,6 +44,7 @@ def _compose(*args: str, env: dict | None = None, check: bool = True) -> subproc
         check=check,
         capture_output=True,
         text=True,
+        input=stdin,
         env=env,
         cwd=REPO,
     )
@@ -127,6 +133,124 @@ def sample_env():
     pg.reset_pools()
     ch.reset_client()
     _compose("down", "-v", "--remove-orphans", env=env, check=False)
+
+
+@pytest.fixture(scope="session")
+def warehouse(sample_env):
+    from hailpath_common import clickhouse
+
+    ddl = REPO / "e-infra-clickhouse" / "ddl"
+    result = _compose(
+        "exec", "-T", "clickhouse", "sh", "-c",
+        'exec clickhouse-client --user "$CLICKHOUSE_USER" '
+        '--password "$CLICKHOUSE_PASSWORD" --multiquery',
+        env={**os.environ, **sample_env},
+        stdin="\n".join(path.read_text() for path in sorted(ddl.glob("*.sql"))),
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return clickhouse.client()
+
+
+def test_warehouse_totals_survive_replay_after_offset_commit_failure(warehouse, monkeypatch):
+    from clickhouse_sink.__main__ import _collect, consume
+    from clickhouse_sink.batches import Batches
+    from hailpath_common import clickhouse
+
+    def insert_every_attempt(table, rows, columns):
+        warehouse.insert(
+            table, rows, column_names=columns, settings={"insert_deduplicate": 0},
+        )
+
+    # Exercise logical deduplication even when an insert token or matching
+    # block would normally keep a repeat out of physical storage.
+    monkeypatch.setattr(clickhouse, "insert_rows", insert_every_attempt)
+
+    # Keep every sample in the same closed UTC hour and use an isolated zone.
+    timestamp = datetime.now(timezone.utc).replace(
+        minute=10, second=0, microsecond=0,
+    ) - timedelta(hours=2)
+    trip_id = 2026091800000099
+    driver_id = 99
+    zone_id = 263
+    common = {"trip_id": trip_id, "driver_id": driver_id, "event_time": timestamp}
+    events = [
+        ("trip_lifecycle", {
+            **common, "event_id": uuid.uuid4(), "rider_id": 99,
+            "status": "completed", "pickup_zone_id": zone_id, "dropoff_zone_id": 1,
+            "fare_final": Decimal("12.34"), "driver_payout": Decimal("9.87"),
+            "predicted_duration_s": 90, "actual_duration_s": 120,
+        }),
+        ("dispatch_offers", {
+            **common, "event_id": uuid.uuid4(), "sequence": 1,
+            "status": "accepted", "pickup_zone_id": zone_id, "offered_at": timestamp,
+        }),
+        ("driver_location", {
+            **common, "zone_id": zone_id, "lat": LATS[0], "lon": LONS[0],
+            "status": "on_trip",
+        }),
+    ]
+
+    def consume_once(fail_commit=False):
+        batches = Batches(max_seconds=float("inf"))
+        shutdown = SimpleNamespace(requested=False)
+        consumer = Mock()
+        consumer.poll_once.side_effect = [(topic, str(trip_id), event) for topic, event in events]
+        hotspots = Mock()
+        hotspots.score.return_value = None
+        if fail_commit:
+            consumer.commit.side_effect = RuntimeError("interrupted before offset commit")
+
+        def collect(topic, event):
+            _collect(batches, topic, event, hotspots, 0.6)
+            shutdown.requested = consumer.poll_once.call_count == len(events)
+
+        return consume(consumer, batches, shutdown, collect)
+
+    def totals():
+        for view in (
+            "trip_stats_hourly_mv", "trip_stats_daily_mv", "dispatch_funnel_hourly_mv",
+        ):
+            warehouse.command(f"SYSTEM REFRESH VIEW hailpath.{view}")
+            warehouse.command(f"SYSTEM WAIT VIEW hailpath.{view}")
+
+        def row(sql):
+            return warehouse.query(
+                sql, parameters={"zone": zone_id, "trip": trip_id, "driver": driver_id},
+            ).result_rows[0]
+
+        return (
+            row("SELECT count() FROM hailpath.trip_events FINAL WHERE trip_id = {trip:UInt64}"),
+            row("SELECT count() FROM hailpath.trip_facts FINAL WHERE trip_id = {trip:UInt64}"),
+            row("SELECT count() FROM hailpath.dispatch_offers FINAL WHERE trip_id = {trip:UInt64}"),
+            row("SELECT sum(completed_trips), sum(revenue), sum(payout_total) "
+                "FROM hailpath.trip_stats_hourly WHERE pickup_zone_id = {zone:UInt16}"),
+            row("SELECT sum(completed_trips), sum(revenue), sum(payout_total) "
+                "FROM hailpath.trip_stats_daily WHERE pickup_zone_id = {zone:UInt16}"),
+            row("SELECT sum(offers_made), sum(offers_accepted) "
+                "FROM hailpath.dispatch_funnel_hourly WHERE pickup_zone_id = {zone:UInt16}"),
+            row("SELECT count() FROM hailpath.driver_positions FINAL WHERE trip_id = {trip:UInt64}"),
+            row("SELECT uniqExactMerge(tick_state) FROM hailpath.driver_utilization_hourly "
+                "WHERE driver_id = {driver:UInt32} AND status = 'on_trip'"),
+        )
+
+    with pytest.raises(RuntimeError, match="interrupted before offset commit"):
+        consume_once(fail_commit=True)
+    money = (1, Decimal("12.34"), Decimal("9.87"))
+    expected = ((1,), (1,), (1,), money, money, (1, 1), (1,), (1,))
+    assert totals() == expected
+
+    warehouse.command("SYSTEM STOP MERGES hailpath.trip_events")
+    try:
+        assert consume_once() == 5
+        physical_count = warehouse.query(
+            "SELECT count() FROM hailpath.trip_events WHERE trip_id = {trip:UInt64}",
+            parameters={"trip": trip_id},
+        ).result_rows
+        assert physical_count == [(2,)]
+        assert totals() == expected
+    finally:
+        warehouse.command("SYSTEM START MERGES hailpath.trip_events")
 
 
 def _metres_to_ways(lat: float, lon: float) -> float:
@@ -325,17 +449,17 @@ def test_drive_path_does_not_install_a_sea_chord(sample_env):
     assert path == []
 
 
-def test_broker_cache_and_databases(sample_env):
+def test_broker_cache_and_databases(warehouse):
     from datetime import timedelta
 
-    from hailpath_common import clickhouse, postgres, redis_client, routing
+    from hailpath_common import postgres, redis_client, routing
     from hailpath_common.geo import linestring_vertices, to_millis, utc_now
     from hailpath_common.kafka import AvroTopicConsumer, AvroTopicProducer
 
     from dispatch_service.trips import ActiveTrip
     from dispatch_service.__main__ import store_live_state
     from driver_service.fleet import ON_TRIP, Driver
-    from clickhouse_sink.batches import COLUMNS, Batches
+    from clickhouse_sink.batches import Batches
 
     from_lat, from_lon = LATS[0], LONS[0]
     to_lat, to_lon = LATS[2], LONS[2]
@@ -454,29 +578,6 @@ def test_broker_cache_and_databases(sample_env):
     assert seen[0]["driver_id"] == 1
     assert abs(seen[0]["lat"] - trail[0][0]) < 1e-6
 
-    clickhouse.client().command("CREATE DATABASE IF NOT EXISTS hailpath")
-    # A cut-down copy of e-infra-clickhouse/ddl/002_positions.sql - enough
-    # columns to take a real Batches row, in the order clickhouse_sink
-    # declares them. event_id leads it there and has to lead it here: the
-    # sink names its columns explicitly, so a table missing one is a
-    # ProgrammingError, not a silently shifted row.
-    clickhouse.client().command(
-        """
-        CREATE TABLE IF NOT EXISTS hailpath.driver_positions (
-            driver_id UInt32,
-            trip_id UInt64,
-            status Enum8('offline' = 1, 'idle' = 2, 'en_route_pickup' = 3, 'on_trip' = 4),
-            lat Float64,
-            lon Float64,
-            heading_deg Nullable(Float32),
-            speed_kmh Nullable(Float32),
-            zone_id UInt16,
-            event_time DateTime64(3, 'UTC')
-        )
-        ENGINE = MergeTree
-        ORDER BY (driver_id, event_time)
-        """
-    )
     batches = Batches()
     for i, (lat, lon, heading, speed) in enumerate(trail):
         batches.add(
@@ -496,7 +597,7 @@ def test_broker_cache_and_databases(sample_env):
     sent = batches.flush()
     assert sent == len(trail)
 
-    rows = clickhouse.client().query(
+    rows = warehouse.query(
         "SELECT lat, lon, status FROM hailpath.driver_positions "
         "WHERE driver_id = 1 AND status = 'on_trip' "
         "ORDER BY event_time"
