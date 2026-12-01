@@ -1,9 +1,8 @@
 # m-service-city — demand scores and traffic factors
 
-Watches `trip_lifecycle` and last-per-driver state (Redis GEO idle
-positions, ClickHouse `driver_last_known` speeds). It does not ingest
-`driver_location`. Answers the two questions the rest of the stack keeps
-asking about the city.
+Watches `trip_requests` and `trip_lifecycle` for demand changes. Supply
+comes from Redis GEO idle positions and ClickHouse `driver_last_known`
+speeds.
 
 | Question | Answer goes to | Read by | How often |
 | --- | --- | --- | --- |
@@ -29,8 +28,9 @@ above normal, then a gentle rise, and a hard stop at 2.5.
 
 Where the two numbers come from:
 
-- **waiting** — trips seen on `trip_lifecycle` at `requested` or `matched`,
-  removed as soon as they reach any later status;
+- **waiting** — committed trips at `requested` or `matched`, grouped by their
+  pickup zone. A request or lifecycle event triggers a refresh at the next
+  score tick. The score is a snapshot of committed demand at that tick.
 - **free** — last idle position per driver in Redis
   `geo:drivers:available:*`, mapped to a zone each score tick.
 
@@ -59,12 +59,12 @@ things keep it sane:
 A zone without qualifying speeds keeps its existing factor. A failed
 warehouse read skips the traffic update until the next tick.
 
-## Everything is held in memory
+## Restart and recovery
 
-The running picture of the city lives in the process and nowhere else. After
-a restart it rebuilds itself within a minute from the streams. Keeping a
-durable copy of something that is only ever seconds old would be more
-machinery for no gain.
+The first score tick after restart rebuilds waiting counts from PostgreSQL.
+The same indexed read runs at least every five minutes during healthy
+operation. Repeated or late events trigger another read of current state,
+so a delayed request cannot put an accepted trip back into the waiting count.
 
 The Redis keys carry a six-hour lifetime — the length of one part of the day
 — so a stopped `city-service` cannot leave stale scores behind for ever, and
@@ -84,6 +84,7 @@ path itself moves with the traffic.
 | `docker-compose.yaml` | The `city-service` service. |
 | `Dockerfile` | Two stages; runs as a normal user. |
 | `city_service/counters.py` | The running picture of a zone and the arithmetic on it. |
+| `city_service/demand.py` | Waiting-trip snapshot from PostgreSQL. |
 | `city_service/__main__.py` | The loop and the two clocks. |
 | `city_service/supply.py` | Last-per-driver free GEO and last-known speeds. |
 | `.env.example` | Template for the untracked `.env`. |

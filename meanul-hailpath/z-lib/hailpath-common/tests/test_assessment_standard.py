@@ -908,7 +908,7 @@ def test_city_scores_from_last_known_not_gps_firehose():
     main = (HAILPATH / "m-service-city" / "city_service" / "__main__.py").read_text()
     supply = (HAILPATH / "m-service-city" / "city_service" / "supply.py").read_text()
     compose = (HAILPATH / "m-service-city" / "docker-compose.yaml").read_text()
-    assert 'WATCHED_TOPICS = ["trip_lifecycle"]' in main
+    assert 'WATCHED_TOPICS = ["trip_requests", "trip_lifecycle"]' in main
     assert "_note_driver" not in main
     assert "refresh_free_from_geo" in main
     assert "geo:drivers:available:" in supply

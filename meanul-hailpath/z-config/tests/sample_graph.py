@@ -83,6 +83,7 @@ def load(conn) -> None:
             CREATE TABLE trips (
                 trip_id bigint PRIMARY KEY,
                 status text NOT NULL DEFAULT 'requested',
+                pickup_zone_id smallint,
                 pickup_point geometry(Point, 4326) NOT NULL,
                 dropoff_point geometry(Point, 4326) NOT NULL,
                 route geometry,

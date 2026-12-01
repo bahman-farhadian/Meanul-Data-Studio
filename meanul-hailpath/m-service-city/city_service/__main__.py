@@ -10,9 +10,9 @@ it to price a trip, and to Kafka, where it becomes history in ClickHouse.
 is what makes routing traffic-aware. That one is slower and touches the
 database, so it runs far less often.
 
-The service holds its picture of the city in memory only. After a restart it
-rebuilds within a minute from the streams - much simpler than keeping a
-durable copy of something that is only ever seconds old.
+Kafka requests and lifecycle events signal changes to waiting demand.
+The score tick reconciles those changes against committed trip state,
+including on startup and periodically when the streams are quiet.
 """
 
 import json
@@ -30,6 +30,7 @@ from hailpath_common.lifecycle import Shutdown, wait_for_bootstrap
 from hailpath_common.logging import get_logger, setup_logging
 
 from city_service.counters import ZoneCounter, surge_from_score
+from city_service.demand import refresh_waiting_riders
 from city_service.drain import drain_budget_seconds, drain_queue_dry
 from city_service.supply import (
     LAST_KNOWN_SPEEDS_SQL,
@@ -41,18 +42,9 @@ log = get_logger(__name__)
 
 HOTSPOT_TOPIC = "city_hotspots"
 TRAFFIC_TOPIC = "segment_traffic_updates"
-# trip_lifecycle only. Free drivers and speeds are last-per-driver
-# (Redis GEO and ClickHouse driver_last_known). driver_location is the
-# GPS firehose; city must not ingest it to score demand.
-WATCHED_TOPICS = ["trip_lifecycle"]
-
-# A trip in one of these statuses is a rider still waiting for a car.
-WAITING = {"requested", "matched"}
-# In any of these it is no longer waiting - it has a car, or it is over.
-NOT_WAITING = {
-    "accepted", "en_route_pickup", "arrived", "in_progress", "completed",
-    "cancelled_by_passenger", "cancelled_by_driver", "no_driver_found",
-}
+# Supply and speed use last-per-driver state, so city never consumes GPS.
+WATCHED_TOPICS = ["trip_requests", "trip_lifecycle"]
+WAITING_RECONCILE_SECONDS = 300.0
 
 # Blend new congestion readings into the stored factor instead of replacing
 # it. A factor that jumped with every reading would make routing unstable,
@@ -96,15 +88,14 @@ def main() -> int:
     consumer = AvroTopicConsumer(
         topics=WATCHED_TOPICS,
         group_id=config.optional("KAFKA_GROUP_ID", "hailpath-city"),
-        # Only what is happening now. Replaying yesterday's positions would
-        # produce a picture of yesterday's city.
+        # A new group starts from the current OLTP snapshot. An existing
+        # group can resume its offsets because events only signal a refresh.
         from_beginning=False,
     )
 
     zones: dict[int, ZoneCounter] = defaultdict(ZoneCounter)
-    # Which zone each waiting trip belongs to, so it can be removed from the
-    # right counter when it stops waiting.
-    waiting_zone: dict[int, int] = {}
+    waiting_changed = True
+    last_waiting_sync = 0.0
     last_kafka_score: dict[int, float] = {}
     last_kafka_at = 0.0
 
@@ -118,7 +109,6 @@ def main() -> int:
                 # Drain until empty or the budget runs out, then do the
                 # periodic work. The timeout on the first poll stops this
                 # becoming a busy loop when the city is quiet.
-                handled = 0
                 deadline = time.monotonic() + drain_budget_seconds(score_seconds)
                 empty_since = None
                 while True:
@@ -133,12 +123,9 @@ def main() -> int:
                             break
                         continue
                     empty_since = None
-                    handled += 1
-                    topic, _, value = message
-                    if not value:
-                        continue
-                    if topic == "trip_lifecycle":
-                        _note_trip(zones, waiting_zone, value)
+                    _, _, value = message
+                    if value:
+                        waiting_changed = True
 
                 now_monotonic = time.monotonic()
 
@@ -152,6 +139,11 @@ def main() -> int:
                 # half one interval, not the other half forever.
                 if now_monotonic - last_score >= score_seconds:
                     last_score = now_monotonic
+                    reconcile_due = now_monotonic - last_waiting_sync >= WAITING_RECONCILE_SECONDS
+                    if waiting_changed or reconcile_due:
+                        refresh_waiting_riders(zones)
+                        waiting_changed = False
+                        last_waiting_sync = now_monotonic
                     refresh_free_from_geo(zones, grid, redis_driver)
                     kafka_due = now_monotonic - last_kafka_at >= 300.0
                     published += _publish_scores(
@@ -178,8 +170,7 @@ def main() -> int:
                 # Confirmed live: a single QueryCanceled on UPDATE_TRAFFIC
                 # (statement_timeout=30s vs ST_Intersects over 172k ways)
                 # killed the process. Docker restarted it five times in
-                # three hours. The picture rebuilds from the streams; a
-                # dead container does not.
+                # three hours.
                 log.exception("tick failed; continuing")
                 if shutdown.wait(1.0):
                     break
@@ -191,24 +182,6 @@ def main() -> int:
         log.info("stopped", extra={"scores_published": published})
 
     return 0
-
-
-def _note_trip(
-    zones: dict[int, ZoneCounter], waiting_zone: dict[int, int], value: dict
-) -> None:
-    """Update the demand side from one trip status change."""
-    trip_id = int(value["trip_id"])
-    raw_zone = value.get("pickup_zone_id")
-    zone_id = int(raw_zone) if raw_zone is not None else None
-    status = value.get("status")
-
-    if status in WAITING and zone_id:
-        zones[zone_id].waiting_riders.add(trip_id)
-        waiting_zone[trip_id] = zone_id
-    elif status in NOT_WAITING:
-        previous = waiting_zone.pop(trip_id, zone_id)
-        if previous:
-            zones[previous].waiting_riders.discard(trip_id)
 
 
 def _publish_scores(

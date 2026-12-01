@@ -471,7 +471,7 @@ Hotspots and `segment_traffic` updates.
 
 | Bar | Pass | Fail | Instrument |
 | --- | --- | --- | --- |
-| Process | Container not restart-looping; consumes `trip_lifecycle` with bounded lag; reads free supply from Redis GEO and on-trip speeds from ClickHouse `driver_last_known` | Restart loop; lag only growing | `make lag` group `hailpath-city`; `make errors` |
+| Process | Container runs steadily; consumes `trip_requests` and `trip_lifecycle` with bounded lag; reconciles waiting riders from committed trips; reads free supply from Redis GEO and recent on-trip speeds from ClickHouse `driver_last_known` | Restart loop, growing lag, waiting trips lost on restart, or expired speed samples used | `make lag` group `hailpath-city`; `make errors`; `make verify-sample` |
 | Warehouse | `hailpath.hotspot_history` `newest` current on a live stack | Empty while city-service is up | `make profile` section 1 |
 
 `hot_zones: 0` at 40 req/min over 263 zones is expected (0.6 cutoff). Not a fail.

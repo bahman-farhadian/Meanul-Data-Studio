@@ -274,6 +274,37 @@ def test_traffic_uses_only_fresh_on_trip_speed_samples(warehouse):
     assert [row for row in readings if 251 <= row[0] <= 254] == [(251, 20.0)]
 
 
+def test_waiting_riders_recover_from_committed_trip_status(sample_env):
+    from city_service.demand import refresh_waiting_riders
+    from hailpath_common import postgres
+
+    trip_id = 2026091800000098
+    with postgres.write_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO trips (trip_id, status, pickup_zone_id, pickup_point, dropoff_point)
+            SELECT %s, 'requested', 1, centroid, centroid FROM city_zones WHERE zone_id = 1
+            """,
+            (trip_id,),
+        )
+
+    zones = {}
+    refresh_waiting_riders(zones)
+    assert zones[1].waiting_riders == {trip_id}
+
+    with postgres.write_connection() as conn:
+        conn.execute("UPDATE trips SET status = 'matched' WHERE trip_id = %s", (trip_id,))
+    restarted_zones = {}
+    refresh_waiting_riders(restarted_zones)
+    assert restarted_zones[1].waiting_riders == {trip_id}
+
+    with postgres.write_connection() as conn:
+        conn.execute("UPDATE trips SET status = 'accepted' WHERE trip_id = %s", (trip_id,))
+    refresh_waiting_riders(restarted_zones)
+    refresh_waiting_riders(restarted_zones)
+    assert restarted_zones[1].waiting_riders == set()
+
+
 def _metres_to_ways(lat: float, lon: float) -> float:
     from hailpath_common import postgres
 

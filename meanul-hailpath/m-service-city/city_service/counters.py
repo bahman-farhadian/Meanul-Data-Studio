@@ -1,14 +1,12 @@
 """What the city looks like right now, counted per zone.
 
-Waiting riders come from `trip_lifecycle`. Free drivers and on-trip
+Waiting riders come from committed trips. Free drivers and on-trip
 speeds are last-per-driver (Redis GEO and `driver_last_known`), not the
 GPS firehose. Everything it publishes is worked out from those three
 numbers.
 
-Nothing is stored anywhere while it is being counted. If the service
-restarts, the picture rebuilds itself within a minute from the streams, which
-is far simpler than keeping a durable copy of something that is only ever a
-few seconds old.
+Each counter can be rebuilt from the current PostgreSQL, Redis and
+ClickHouse state after a process restart.
 """
 
 from dataclasses import dataclass, field
