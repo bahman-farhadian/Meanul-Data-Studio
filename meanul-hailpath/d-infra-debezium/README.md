@@ -61,6 +61,11 @@ the connector resumes. Record the UTC sampling times and these fields:
   headroom separately. Record `max_slot_wal_keep_size` and `safe_wal_size`
   with each sample.
 
+`make verify-sample` also measures the change around a bounded write burst
+with a temporary logical slot left unread on isolated PostgreSQL. It writes
+`cdc-wal-stalled.json` in the sample scratch directory. The live outage
+measurements should use the deployed workload.
+
 If a usable slot stops advancing, inspect the Connect task status and logs
 for the source of the stall. Restore the database, broker, converter, or
 credentials as appropriate. Resume a paused connector or restart its failed

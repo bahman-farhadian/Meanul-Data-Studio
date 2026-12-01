@@ -12,6 +12,7 @@ services:
     # it moved to the published image (468f4b0), so the reference had
     # nothing behind it and the sample stack could not start at all.
     image: ${PG_IMAGE:-pgrouting/pgrouting:18-3.6-3.8.0}
+    command: ["postgres", "-c", "wal_level=logical"]
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: hailpath
