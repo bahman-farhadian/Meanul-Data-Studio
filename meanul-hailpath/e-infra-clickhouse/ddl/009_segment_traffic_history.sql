@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS hailpath.segment_traffic_history
     computed_at        DateTime64(3, 'UTC'),
     event_date         Date MATERIALIZED toDate(computed_at)
 )
-ENGINE = MergeTree
+ENGINE = ReplacingMergeTree
 PARTITION BY event_date
-ORDER BY (zone_id, computed_at)
+ORDER BY (zone_id, computed_at, event_id)
 TTL event_date + INTERVAL 30 DAY;

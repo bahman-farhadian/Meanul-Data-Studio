@@ -589,7 +589,9 @@ def test_one_clickhouse_merge_tree():
     assert "ENGINE = Distributed" not in ddl
     assert "ReplicatedMergeTree" not in ddl
     assert "ON CLUSTER" not in ddl
-    assert "ENGINE = MergeTree" in ddl
+    assert "ENGINE = ReplacingMergeTree" in ddl
+    assert "ORDER BY (driver_id, event_time, trip_id)" in ddl
+    assert "ORDER BY (rider_id, event_time, trip_id)" in ddl
     apply = (HAILPATH / "e-infra-clickhouse" / "ddl" / "apply-ddl.sh").read_text()
     assert "nus_cluster" not in apply
     assert "system.clusters" not in apply

@@ -1,5 +1,6 @@
 -- Driver and rider positions. Idle GPS does not belong in MergeTree.
--- Grafana last-known map reads hailpath.driver_last_known.
+-- Grafana last-known map reads hailpath.driver_last_known. Each generator
+-- emits at most one position per entity, trip and millisecond.
 
 CREATE TABLE IF NOT EXISTS hailpath.driver_last_known
 (
@@ -30,9 +31,9 @@ CREATE TABLE IF NOT EXISTS hailpath.driver_positions
     event_time    DateTime64(3, 'UTC'),
     event_date    Date MATERIALIZED toDate(event_time)
 )
-ENGINE = MergeTree
+ENGINE = ReplacingMergeTree
 PARTITION BY event_date
-ORDER BY (driver_id, event_time)
+ORDER BY (driver_id, event_time, trip_id)
 TTL event_date + INTERVAL 2 DAY;
 
 
@@ -47,7 +48,7 @@ CREATE TABLE IF NOT EXISTS hailpath.rider_positions
     event_time    DateTime64(3, 'UTC'),
     event_date    Date MATERIALIZED toDate(event_time)
 )
-ENGINE = MergeTree
+ENGINE = ReplacingMergeTree
 PARTITION BY event_date
-ORDER BY (rider_id, event_time)
+ORDER BY (rider_id, event_time, trip_id)
 TTL event_date + INTERVAL 2 DAY;
