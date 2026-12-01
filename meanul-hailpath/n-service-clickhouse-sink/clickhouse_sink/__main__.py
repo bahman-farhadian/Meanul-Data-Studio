@@ -12,15 +12,15 @@ context around it: how busy the pickup zone was, and therefore whether it
 counts as a hotspot trip. That comes from Redis - never from the OLTP
 database, which is the rule the whole stack is built on.
 
-**Commits last.** The position in Kafka is saved only after ClickHouse has
-accepted the batch. A crash in between repeats a batch, which shows up as a
-few duplicated rows; committing first would lose it silently, which is far
-worse in a table nobody re-reads.
+**Commits last.** Kafka offsets advance only after collection and inserts
+succeed. After a crash, ClickHouse may see the same rows again. Its
+replacement keys identify those replays even when the process cache is empty.
 """
 
 import json
 import sys
 import time
+from collections.abc import Callable
 
 from hailpath_common import config, redis_client
 from hailpath_common.geo import day_period, utc_now
@@ -110,32 +110,37 @@ def main() -> int:
         from_beginning=True,
     )
 
-    written = 0
-
     try:
-        while not shutdown.requested:
-            message = consumer.poll_once(timeout=1.0)
-            if message is not None:
-                topic, _, value = message
-                if value and seen.accept(value.get("event_id")):
-                    _collect(batches, topic, value, hotspots, hotspot_threshold)
+        def collect(topic, value):
+            if value and seen.accept(value.get("event_id")):
+                _collect(batches, topic, value, hotspots, hotspot_threshold)
 
-            if batches.due():
-                written += batches.flush()
-                # Only now is it safe to say these messages are dealt with.
-                consumer.commit()
-
+        written = consume(consumer, batches, shutdown, collect)
     finally:
-        # Whatever is in hand belongs in ClickHouse before the process ends.
-        written += batches.flush()
-        consumer.commit()
         consumer.close()
-        log.info(
-            "stopped",
-            extra={"rows_written": written, "replays_refused": seen.rejected},
-        )
 
+    log.info("stopped", extra={"rows_written": written, "replays_refused": seen.rejected})
     return 0
+
+
+def consume(consumer: AvroTopicConsumer, batches: Batches, shutdown: Shutdown,
+            collect: Callable[[str, dict | None], None]) -> int:
+    """Commit only after collection and inserts succeed, including on shutdown."""
+    written = 0
+    while not shutdown.requested:
+        message = consumer.poll_once(timeout=1.0)
+        if message is not None:
+            topic, _, value = message
+            collect(topic, value)
+        if batches.due():
+            written += batches.flush()
+            consumer.commit()
+
+    # This path is reached by a normal shutdown only. On any poll, decode,
+    # collection or insert failure the consumer must replay its batch.
+    written += batches.flush()
+    consumer.commit()
+    return written
 
 
 def _collect(batches: Batches, topic: str, value: dict,
