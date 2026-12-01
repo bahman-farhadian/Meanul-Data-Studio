@@ -27,8 +27,6 @@ import os
 import sys
 from pathlib import Path
 
-from psycopg import sql
-
 from hailpath_common import clickhouse, postgres, redis_client
 from hailpath_common.lifecycle import BOOTSTRAP_DONE_KEY, wait_for
 from hailpath_common.logging import get_logger, setup_logging
@@ -107,7 +105,15 @@ def _seed(settings, redis, conn) -> int:
     duplicates = _duplicate_trip_ids(week.trip_rows)
     if duplicates:
         raise ValueError(f"generated seed contains {len(duplicates)} duplicate trip IDs: {duplicates[:5]}")
-    _load_seed(conn, state, week)
+    checkpoint.load_destinations(
+        conn, state,
+        oltp={
+            "trips": (week.trip_rows, history.store_trips),
+            "dispatch_offers": (week.offer_rows, history.store_dispatch_offers),
+            "trip_ratings": (week.trip_ratings, history.store_trip_ratings),
+        },
+        analytics=warehouse.destinations(week),
+    )
     checkpoint.mark_ready(conn)
     redis.set(BOOTSTRAP_DONE_KEY, "1")
     log.info("bootstrap finished - the services may start generating")
@@ -120,43 +126,6 @@ def _seed_reference_data(settings) -> None:
     people.seed(settings)
     demand_calibration.seed(settings.lion_dir)
     history.seed_segment_traffic()
-
-
-def _load_seed(conn, state, week) -> None:
-    oltp = {
-        "trips": (week.trip_rows, history.store_trips),
-        "dispatch_offers": (week.offer_rows, history.store_dispatch_offers),
-        "trip_ratings": (week.trip_ratings, history.store_trip_ratings),
-    }
-    analytics = warehouse.destinations(week)
-    manifest = {
-        **{f"postgres.{table}": checkpoint.fingerprint(rows) for table, (rows, _) in oltp.items()},
-        **{
-            f"clickhouse.{table}": checkpoint.fingerprint(destination.rows)
-            for table, destination in analytics.items()
-        },
-    }
-    checkpoint.record_manifest(conn, state, manifest)
-    verified = state["verified"]
-    for table, (rows, load) in oltp.items():
-        name = f"postgres.{table}"
-        if name not in verified:
-            load(rows)
-        query = sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))
-        actual = conn.execute(query).fetchone()[0]
-        if actual != len(rows):
-            raise RuntimeError(f"{name}: expected {len(rows)} seed rows, found {actual}")
-        checkpoint.record_verified(conn, name, actual)
-
-    for table, destination in analytics.items():
-        name = f"clickhouse.{table}"
-        if name not in verified:
-            destination.load(table)
-        today = clickhouse.client().query("SELECT toDate(now('UTC'))").result_rows[0][0]
-        actual = destination.reconcile(table, today)
-        if table == "trip_events":
-            warehouse.reconcile_trip_facts(destination, today)
-        checkpoint.record_verified(conn, name, actual)
 
 
 if __name__ == "__main__":

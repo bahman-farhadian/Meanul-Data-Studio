@@ -422,6 +422,7 @@ One-shot: migrations, LION restore, people, history, warehouse load, then
 | Marker | Redis `system:bootstrap:done` is `1` | `(not set)` | `make verify-data` |
 | OLTP seed | `drivers` = `SEED_DRIVERS`; `passengers` = `SEED_PASSENGERS`; `city_zones` = 263 (TLC); `ways` in the hundreds of thousands | `ways` = 0 (`SKIP_MAP_IMPORT` or failed restore) | `make verify-data` |
 | Warehouse seed | After bootstrap, `hailpath.trip_events` count is at least `HISTORY_DAYS × HISTORY_TRIPS_PER_DAY` (one warehouse row per seeded trip). Live traffic then adds lifecycle rows. | 0 events after a finished `make up` | `make verify-data` |
+| Interrupted seed | A retry uses the recorded UTC anchor and manifest, skips writes to verified destinations, and reconciles every destination before readiness | Incomplete readiness, missing retained rows, or duplicate logical rows after retry | `make verify-sample` |
 | History routes | Seeded trips that have a `route` are on-network (same 75 m / long two-point bars as §9.4), produced by `hailpath_common.routing.route()` | Unsnapped harbour points or two-point chords in history | `z-config/check-on-network.sql` (window is last hour for live; all-time `route IS NOT NULL` is the history form) |
 
 #### `i-service-cache-updater`

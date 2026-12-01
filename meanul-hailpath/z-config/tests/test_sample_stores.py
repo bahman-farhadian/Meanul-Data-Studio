@@ -152,6 +152,70 @@ def warehouse(sample_env):
     return clickhouse.client()
 
 
+def test_seed_resumes_between_clickhouse_destinations(warehouse, monkeypatch):
+    from bootstrap import checkpoint, settings
+    from bootstrap.warehouse import Destination, HOTSPOT_COLUMNS
+    from hailpath_common import postgres
+
+    seed_settings = settings.load()
+    migration = REPO / "h-bootstrap" / "migrations" / "021_bootstrap_seed.sql"
+    now = datetime.now(timezone.utc)
+    hotspot = Destination(
+        [[uuid.uuid4(), 1, "morning", 0.6, 3, 1, 1.0, now]],
+        HOTSPOT_COLUMNS, 30, "computed_at",
+    )
+    traffic = Destination(
+        [[uuid.uuid4(), 1, "morning", 1.5, 6, 4, now]],
+        ["event_id", "zone_id", "period", "congestion_factor",
+         "speed_samples", "segments_updated", "computed_at"],
+        30, "computed_at",
+    )
+    destinations = {"hotspot_history": hotspot, "segment_traffic_history": traffic}
+    loaded = []
+    real_load = Destination.load
+
+    def interrupt_after_insert(destination, table):
+        loaded.append(table)
+        real_load(destination, table)
+        if table == "segment_traffic_history":
+            raise RuntimeError("interrupted after ClickHouse insert")
+
+    with postgres.dedicated_connection() as conn:
+        conn.execute(migration.read_text())
+        checkpoint.acquire(conn)
+        state = checkpoint.open_seed(conn, seed_settings, legacy_marker=False)
+        with monkeypatch.context() as patch:
+            patch.setattr(Destination, "load", interrupt_after_insert)
+            with pytest.raises(RuntimeError, match="interrupted after ClickHouse insert"):
+                checkpoint.load_destinations(conn, state, {}, destinations)
+        with pytest.raises(RuntimeError, match="missing verification checkpoints"):
+            checkpoint.mark_ready(conn)
+
+    def record_replay(destination, table):
+        loaded.append(table)
+        real_load(destination, table)
+
+    monkeypatch.setattr(Destination, "load", record_replay)
+    with postgres.dedicated_connection() as conn:
+        checkpoint.acquire(conn)
+        resumed = checkpoint.open_seed(conn, seed_settings, legacy_marker=False)
+        assert resumed["anchor_at"] == state["anchor_at"]
+        assert resumed["verified"] == {"clickhouse.hotspot_history": 1}
+        assert resumed["ready_at"] is None
+        checkpoint.load_destinations(conn, resumed, {}, destinations)
+        checkpoint.mark_ready(conn)
+        complete = checkpoint.open_seed(conn, seed_settings, legacy_marker=False)
+        assert complete["ready_at"] is not None
+        assert complete["verified"] == {
+            "clickhouse.hotspot_history": 1, "clickhouse.segment_traffic_history": 1,
+        }
+
+    assert loaded == ["hotspot_history", "segment_traffic_history", "segment_traffic_history"]
+    for table, destination in destinations.items():
+        identities = warehouse.query(f"SELECT event_id FROM hailpath.{table} FINAL").result_rows
+        assert identities == [(destination.rows[0][0],)]
+
+
 def test_warehouse_totals_survive_replay_after_offset_commit_failure(warehouse, monkeypatch):
     from clickhouse_sink.__main__ import _collect, consume
     from clickhouse_sink.batches import Batches

@@ -2,12 +2,16 @@
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import asdict
 
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from hailpath_common import clickhouse, postgres
 from hailpath_common.geo import sim_zoneinfo
+
+from bootstrap import warehouse
 
 LOCK_ID = 617941145778986879
 
@@ -109,3 +113,40 @@ def mark_ready(conn) -> None:
     )
     if updated.rowcount != 1:
         raise RuntimeError("bootstrap destinations are missing verification checkpoints")
+
+
+def load_destinations(
+    conn, state: dict,
+    oltp: dict[str, tuple[list[dict], Callable]],
+    analytics: dict[str, warehouse.Destination],
+) -> None:
+    """Write unfinished destinations and reconcile all of them before readiness."""
+    manifest = {
+        **{f"postgres.{table}": fingerprint(rows) for table, (rows, _) in oltp.items()},
+        **{
+            f"clickhouse.{table}": fingerprint(destination.rows)
+            for table, destination in analytics.items()
+        },
+    }
+    record_manifest(conn, state, manifest)
+
+    verified = state["verified"]
+    for table, (rows, load) in oltp.items():
+        name = f"postgres.{table}"
+        if name not in verified:
+            load(rows)
+        query = sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))
+        actual = conn.execute(query).fetchone()[0]
+        if actual != len(rows):
+            raise RuntimeError(f"{name}: expected {len(rows)} seed rows, found {actual}")
+        record_verified(conn, name, actual)
+
+    for table, destination in analytics.items():
+        name = f"clickhouse.{table}"
+        if name not in verified:
+            destination.load(table)
+        today = clickhouse.client().query("SELECT toDate(now('UTC'))").result_rows[0][0]
+        actual = destination.reconcile(table, today)
+        if table == "trip_events":
+            warehouse.reconcile_trip_facts(destination, today)
+        record_verified(conn, name, actual)
