@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -26,6 +26,7 @@ DISPATCH = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DISPATCH))
 
 from dispatch_service.__main__ import live_state_payload  # noqa: E402
+from dispatch_service.recovery import restore, snapshot  # noqa: E402
 from dispatch_service.trips import ActiveTrip  # noqa: E402
 
 NOW = datetime(2026, 9, 25, 12, 0, 0, tzinfo=UTC)
@@ -59,6 +60,27 @@ def test_live_state_is_json_serializable_with_decimal_money():
     # call store_live_state makes.
     encoded = json.dumps(payload)
     assert json.loads(encoded)["trip_id"] == 1
+
+
+def test_dispatch_snapshot_restores_clock_distance_and_money():
+    trip = _trip(
+        status="in_progress",
+        matched_at=NOW - timedelta(minutes=5),
+        accepted_at=NOW - timedelta(minutes=4),
+        arrived_at=NOW - timedelta(minutes=2),
+        started_at=NOW,
+        next_change_at=NOW + timedelta(seconds=880),
+        route_wkt="LINESTRING(-73.98 40.75, -74.01 40.71)",
+        _trip_path=[(40.75, -73.98), (40.71, -74.01)],
+    )
+    saved = json.loads(json.dumps(snapshot(trip)))
+    assert "_trip_path" not in saved
+    recovered = restore(saved)
+    assert snapshot(recovered) == saved
+    assert recovered._trip_path is None
+    assert recovered.fare_estimate == Decimal("24.80")
+    assert recovered.next_change_at == trip.next_change_at
+    assert recovered.progress(NOW + timedelta(seconds=440)) == 0.5
 
 
 def test_live_state_money_survives_as_a_number():

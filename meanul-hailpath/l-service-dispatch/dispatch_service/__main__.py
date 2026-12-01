@@ -32,7 +32,7 @@ from hailpath_common.logging import get_logger, setup_logging
 from hailpath_common.money import money, money_or_none
 from hailpath_common.offers import Offer, run_chain
 
-from dispatch_service import pricing, ratings
+from dispatch_service import pricing, ratings, recovery
 from dispatch_service.trips import ActiveTrip, first_change_at, next_status
 
 log = get_logger(__name__)
@@ -382,7 +382,13 @@ def main() -> int:
         from_beginning=True,
     )
 
-    active: dict[str, ActiveTrip] = {}
+    active = recovery.load_active()
+    reserved_drivers = {trip.driver_id for trip in active.values()}
+    for trip in active.values():
+        available_key = redis_client.geo_available_drivers_key(trip.requested_vehicle_type)
+        redis_driver.zrem(available_key, trip.driver_id)
+        store_live_state(redis_trip, trip, utc_now(), active_ttl)
+    log.info("restored active trips", extra={"active": len(active)})
     matched = 0
     unmatched = 0
     completed = 0
@@ -412,6 +418,7 @@ def main() -> int:
                     redis_driver, redis_demand, redis_trip, producer, now, period, rng, grid,
                     search_radius_km, base_fare, per_km, per_minute, active_ttl,
                     offer_producer, max_offers, offer_speed_kmh,
+                    reserved_drivers,
                 )
                 if trip is ALREADY_HANDLED or trip is None:
                     if trip is None:
@@ -419,6 +426,7 @@ def main() -> int:
                     continue
 
                 active[trip.trip_id] = trip
+                reserved_drivers.add(trip.driver_id)
                 matched += 1
 
             # --- 3. move trips along -----------------------------------
@@ -493,6 +501,7 @@ def main() -> int:
                     # The trip is over: forget it here and let the live state
                     # go, so nothing keeps reading a finished trip.
                     active.pop(trip.trip_id, None)
+                    reserved_drivers.discard(trip.driver_id)
                     redis_trip.delete(redis_client.trip_active_key(trip.trip_id))
 
                 log.debug(
@@ -549,7 +558,8 @@ def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: Avro
            now: datetime, period: str, rng: random.Random, grid: CityGrid,
            search_radius_km: float, base_fare: float, per_km: float,
            per_minute: float, active_ttl: int, offer_producer: AvroTopicProducer,
-           max_offers: int, offer_speed_kmh: float) -> ActiveTrip | None | str:
+           max_offers: int, offer_speed_kmh: float,
+           reserved_drivers: set[int] | None = None) -> ActiveTrip | None | str:
     """Give one request a driver, a route and a price.
 
     Returns None when the trip cannot be served, having already recorded and
@@ -584,6 +594,8 @@ def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: Avro
         redis_driver, pickup_lat, pickup_lon, search_radius_km, vehicle_type,
         max_offers, offer_speed_kmh,
     )
+    if reserved_drivers:
+        candidates = [candidate for candidate in candidates if candidate[0] not in reserved_drivers]
     if not candidates:
         _no_driver(producer, offer_producer, request, trip_id, zone_id, now, [], surge)
         return None
@@ -680,6 +692,7 @@ def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: Avro
                     "fare_estimate": estimate,
                 },
             )
+            recovery.save(cur, trip)
         conn.commit()
 
     # Taken out of its tier's free list at once, so no second trip can be
@@ -786,6 +799,10 @@ def _write_status(trip: ActiveTrip, status: str, actual_duration_s: int | None,
                     "payment_method": payment_method,
                 },
             )
+            if status in FINISHED:
+                cur.execute(recovery.REMOVE_ACTIVE, (trip.trip_id,))
+            else:
+                recovery.save(cur, trip)
         conn.commit()
 
 

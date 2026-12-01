@@ -814,6 +814,9 @@ def test_archiver_prunes_every_child_of_trips():
         assert "NOT EXISTS (" in archiver
         assert "FROM trip_request_outbox pending WHERE pending.trip_id = t.trip_id" in archiver
         children.remove("trip_request_outbox")
+    if "dispatch_active" in children:
+        assert "FROM dispatch_active active WHERE active.trip_id = t.trip_id" in archiver
+        children.remove("dispatch_active")
     missing = sorted(t for t in children if f"DELETE FROM {t} " not in archiver)
     assert missing == [], (
         f"these reference trips(trip_id) but the archiver never deletes them: {missing}"

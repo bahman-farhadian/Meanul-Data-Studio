@@ -192,6 +192,14 @@ services, Debezium, and the archiver.
 | `payload` | jsonb NOT NULL |
 | `created_at` | timestamptz NOT NULL DEFAULT now() |
 
+### `dispatch_active`
+
+| Column | Type |
+| --- | --- |
+| `trip_id` | bigint PRIMARY KEY REFERENCES trips(trip_id) |
+| `driver_id` | integer NOT NULL UNIQUE REFERENCES drivers(driver_id) |
+| `snapshot` | jsonb NOT NULL |
+
 ## Kafka topics
 
 Produced by the named service. Consumed by ksqlDB and
