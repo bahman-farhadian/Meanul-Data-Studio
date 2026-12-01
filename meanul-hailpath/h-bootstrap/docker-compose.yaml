@@ -9,8 +9,8 @@
 # wait. So if bootstrap fails halfway, nothing starts generating trips for
 # drivers that do not exist - the stack stays quiet and the logs say why.
 #
-# Every step is safe to run again: existing rows are kept, an imported map is
-# not imported twice, and the warehouse is not loaded twice.
+# Bootstrap records the seed window and verified destinations in PostgreSQL.
+# An interrupted destination can be replayed with the same row identities.
 #
 # Standalone test:
 #   cp .env.example .env    (+ match the passwords to pieces a, b and e)

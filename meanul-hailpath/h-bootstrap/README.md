@@ -32,14 +32,26 @@ make bootstrap
 make verify-data
 ```
 
-Marker `system:bootstrap:done` in Redis. Counts in Postgres and
-`hailpath.trip_events`.
+PostgreSQL's `bootstrap_seed` records the UTC anchor, manifest and verified
+destination counts. Redis receives `system:bootstrap:done` after the loads
+and their reconciliation finish. Check the marker and PostgreSQL and
+ClickHouse counts with `make verify-data`.
 
 ## Running it again
 
-Idempotent while the marker is set. `FORCE_RESEED=true` runs the steps
-again; existing rows are still kept (`ON CONFLICT DO NOTHING`). A full
-wipe is `make destroy`.
+After an interruption, `make bootstrap` regenerates the same window,
+checks the manifest, and resumes incomplete destinations. Replaying a
+partially written destination uses the original row identities.
+ClickHouse reconciliation counts only rows inside each table's TTL.
+Retry with the same seed settings, graph and calibration.
+
+On a completed installation, `FORCE_RESEED=true` refreshes reference
+data while keeping the recorded history. Bootstrap can restore a lost
+Redis marker for the same verified PostgreSQL and ClickHouse volumes.
+An older installation with its marker present can retain its original
+history. Old seed rows without either readiness record need reconciliation
+before migration because their original window and destination coverage
+are unknown.
 
 ## Teardown
 

@@ -11,7 +11,7 @@ Order matters, and every step is safe to run again:
   5. create the drivers and passengers
   6. give the road segments a starting congestion factor
   7. invent a week of history, routed for real, and store it in PostgreSQL
-  8. load that week into ClickHouse, unless it is already there
+  8. load and verify the week one warehouse destination at a time
   9. set system:bootstrap:done in Redis, which releases the services
 
 Step 9 is the last line for a reason: while that key is missing, every
@@ -27,11 +27,13 @@ import os
 import sys
 from pathlib import Path
 
+from psycopg import sql
+
 from hailpath_common import clickhouse, postgres, redis_client
 from hailpath_common.lifecycle import BOOTSTRAP_DONE_KEY, wait_for
 from hailpath_common.logging import get_logger, setup_logging
 
-from bootstrap import database, demand_calibration, graph, history, migrate, people
+from bootstrap import checkpoint, database, demand_calibration, graph, history, migrate, people
 from bootstrap import settings as settings_module
 from bootstrap import warehouse, zones
 
@@ -40,18 +42,14 @@ MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
 log = get_logger(__name__)
 
 
-def _duplicate_trip_ids(trip_rows: list[dict]) -> list[str]:
+def _duplicate_trip_ids(trip_rows: list[dict]) -> list[int]:
     """Trip ids minted more than once in one generated week.
 
-    Ids carry the request date and eight random characters, so collisions
-    are a birthday problem over one day's trips rather than over the whole
-    seed. At eight HEX digits that was 12.5 expected collisions at 327,500
-    trips a day and 50 at full scale; see hailpath_common.ids for why the
-    alphabet changed. This stays as the backstop, because the cost of
-    finding out late is measured in hours.
+    Seed IDs use the UTC request date and a sequence. Check generation
+    before the first write because the PostgreSQL keys reject duplicates.
     """
-    seen: set[str] = set()
-    duplicates: list[str] = []
+    seen: set[int] = set()
+    duplicates: list[int] = []
     for row in trip_rows:
         trip_id = row["trip_id"]
         if trip_id in seen:
@@ -85,67 +83,80 @@ def _run(settings: settings_module.Settings) -> int:
     wait_for(lambda: redis.ping() is True, "Redis", attempts=60, delay_seconds=5)
     wait_for(clickhouse.ping, "ClickHouse", attempts=60, delay_seconds=5)
 
-    # Existing seed data does not imply that the current schema is installed.
-    migrate.apply_all(MIGRATIONS_DIR)
-    if os.environ.get("BOOTSTRAP_PHASE") == "schema":
-        log.info("schema phase done — graph-restore runs next")
+    with postgres.dedicated_connection() as conn:
+        checkpoint.acquire(conn)
+        # Existing seed data does not imply that the current schema is installed.
+        migrate.apply_all(MIGRATIONS_DIR)
+        if os.environ.get("BOOTSTRAP_PHASE") == "schema":
+            log.info("schema phase done — graph-restore runs next")
+            return 0
+        return _seed(settings, redis, conn)
+
+
+def _seed(settings, redis, conn) -> int:
+    state = checkpoint.open_seed(conn, settings, legacy_marker=bool(redis.exists(BOOTSTRAP_DONE_KEY)))
+    if state["ready_at"] is not None:
+        if settings.force_reseed:
+            _seed_reference_data(settings)
+        redis.set(BOOTSTRAP_DONE_KEY, "1")
+        log.info("bootstrap readiness restored", extra={"recorded_manifest": state["manifest"] is not None})
         return 0
 
-    if redis.exists(BOOTSTRAP_DONE_KEY) and not settings.force_reseed:
-        log.info(
-            "the marker is already set, so this stack has been prepared before. "
-            "Nothing to do. Set FORCE_RESEED=true to run the steps again."
-        )
-        return 0
-
-    # --- 3. the street graph, restored from the precomputed dump ---------
-    graph.import_map(settings)
-
-    # --- 4 and 5. the city and the people -------------------------------
-    zones.seed()
-    people.seed(settings)
-
-    # --- 4.5. real TLC demand calibration, if zone-demand-prepare has run -
-    demand_calibration.seed(settings.lion_dir)
-
-    # --- 6. a starting congestion factor, so the routing this step's ------
-    # ---    history relies on has a traffic model from its first query ----
-    history.seed_segment_traffic()
-
-    # --- 7. a week of history, routed for real ---------------------------
-    week = history.generate(settings)
-    # Before a single write. Generation is the expensive half - 141 minutes
-    # at the 50% rung - and a duplicate id used to surface much later, as a
-    # UniqueViolation on dispatch_offers_one_accepted_idx, with trips
-    # already stored and the constraint name saying nothing about the cause.
-    # Two trips had been minted with one id, so one trip looked like it had
-    # accepted two offers. Checked here so the failure is seconds old, names
-    # the real thing, and leaves nothing half-written to clean up.
+    _seed_reference_data(settings)
+    week = history.generate(settings, anchor_at=state["anchor_at"])
     duplicates = _duplicate_trip_ids(week.trip_rows)
     if duplicates:
-        log.error(
-            "generated week contains duplicate trip ids; refusing to store it",
-            extra={"duplicates": len(duplicates), "examples": duplicates[:5],
-                   "trips": len(week.trip_rows)},
-        )
-        return 1
-    history.store_trips(week.trip_rows)
-    # After the trips: every offer references one, and the foreign key is
-    # what stops a chain existing for a trip that does not.
-    history.store_dispatch_offers(week.offer_rows)
-    history.store_trip_ratings(week.trip_ratings)
-
-    # --- 8. the same week in the warehouse ------------------------------
-    if warehouse.already_loaded():
-        log.info("ClickHouse already holds trip events, not loading the week again")
-    else:
-        counts = warehouse.load_week(week)
-        log.info("warehouse loaded", extra=counts)
-
-    # --- 9. release the services ----------------------------------------
+        raise ValueError(f"generated seed contains {len(duplicates)} duplicate trip IDs: {duplicates[:5]}")
+    _load_seed(conn, state, week)
+    checkpoint.mark_ready(conn)
     redis.set(BOOTSTRAP_DONE_KEY, "1")
     log.info("bootstrap finished - the services may start generating")
     return 0
+
+
+def _seed_reference_data(settings) -> None:
+    graph.import_map(settings)
+    zones.seed()
+    people.seed(settings)
+    demand_calibration.seed(settings.lion_dir)
+    history.seed_segment_traffic()
+
+
+def _load_seed(conn, state, week) -> None:
+    oltp = {
+        "trips": (week.trip_rows, history.store_trips),
+        "dispatch_offers": (week.offer_rows, history.store_dispatch_offers),
+        "trip_ratings": (week.trip_ratings, history.store_trip_ratings),
+    }
+    analytics = warehouse.destinations(week)
+    manifest = {
+        **{f"postgres.{table}": checkpoint.fingerprint(rows) for table, (rows, _) in oltp.items()},
+        **{
+            f"clickhouse.{table}": checkpoint.fingerprint(destination.rows)
+            for table, destination in analytics.items()
+        },
+    }
+    checkpoint.record_manifest(conn, state, manifest)
+    verified = state["verified"]
+    for table, (rows, load) in oltp.items():
+        name = f"postgres.{table}"
+        if name not in verified:
+            load(rows)
+        query = sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))
+        actual = conn.execute(query).fetchone()[0]
+        if actual != len(rows):
+            raise RuntimeError(f"{name}: expected {len(rows)} seed rows, found {actual}")
+        checkpoint.record_verified(conn, name, actual)
+
+    for table, destination in analytics.items():
+        name = f"clickhouse.{table}"
+        if name not in verified:
+            destination.load(table)
+        today = clickhouse.client().query("SELECT toDate(now('UTC'))").result_rows[0][0]
+        actual = destination.reconcile(table, today)
+        if table == "trip_events":
+            warehouse.reconcile_trip_facts(destination, today)
+        checkpoint.record_verified(conn, name, actual)
 
 
 if __name__ == "__main__":

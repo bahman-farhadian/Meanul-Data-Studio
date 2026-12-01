@@ -8,6 +8,9 @@ Everything here is inserted in batches. ClickHouse is built for that: one
 insert of ten thousand rows costs far less than ten thousand inserts of one.
 """
 
+from dataclasses import dataclass
+from datetime import date, timedelta, timezone
+
 from hailpath_common import clickhouse
 from hailpath_common.logging import get_logger
 
@@ -71,53 +74,61 @@ BATCH_SIZE = 10000
 def _load(table: str, rows: list[list], columns: list[str]) -> int:
     """Insert one table's rows, a batch at a time."""
     total = 0
+    client = clickhouse.client()
     for start in range(0, len(rows), BATCH_SIZE):
         batch = rows[start:start + BATCH_SIZE]
-        clickhouse.insert_rows(table, batch, columns)
+        # A previous attempt can write the source before its view fails.
+        # Retry the insert so the view receives the same canonical events.
+        client.insert(table, batch, column_names=columns, settings={"insert_deduplicate": 0})
         total += len(batch)
         log.info("loaded", extra={"table": table, "done": total, "of": len(rows)})
     return total
 
 
-def already_loaded() -> bool:
-    """True when the warehouse already holds trip events.
+@dataclass(frozen=True)
+class Destination:
+    rows: list[list]
+    columns: list[str]
+    ttl_days: int | None = None
+    ttl_column: str = "event_time"
 
-    Bootstrap may start a second time - a restarted container, a repeated
-    run - and loading the same week twice would double every number on every
-    dashboard. ClickHouse has no primary key to protect against that, so the
-    check is done here.
-    """
-    count = clickhouse.client().command("SELECT count() FROM hailpath.trip_events")
-    return int(count) > 0
+    def load(self, table: str) -> None:
+        _load(f"hailpath.{table}", self.rows, self.columns)
+
+    def reconcile(self, table: str, today: date) -> int:
+        """Check canonical counts for rows still inside this table's TTL."""
+        where = ""
+        parameters = {}
+        expected = len(self.rows)
+        if self.ttl_days is not None:
+            since = today - timedelta(days=self.ttl_days - 1)
+            time_column = self.columns.index(self.ttl_column)
+            expected = sum(row[time_column].astimezone(timezone.utc).date() >= since for row in self.rows)
+            where = f" WHERE toDate({self.ttl_column}) >= {{since:Date}}"
+            parameters["since"] = since
+        actual = clickhouse.client().query(
+            f"SELECT count() FROM hailpath.{table} FINAL{where}", parameters=parameters,
+        ).result_rows[0][0]
+        if actual != expected:
+            raise RuntimeError(f"hailpath.{table}: expected {expected} retained seed rows, found {actual}")
+        return actual
 
 
-def load_week(week) -> dict[str, int]:
-    """Load everything the generator produced. Returns the counts."""
+def destinations(week) -> dict[str, Destination]:
     return {
-        "trip_events": _load("hailpath.trip_events", week.trip_events, TRIP_EVENT_COLUMNS),
-        "dispatch_offers": _load(
-            "hailpath.dispatch_offers", week.offer_events, DISPATCH_OFFER_COLUMNS
-        ),
-        "driver_positions": _load(
-            "hailpath.driver_positions", week.driver_positions, DRIVER_POSITION_COLUMNS
-        ),
-        "driver_last_known": _load(
-            "hailpath.driver_last_known",
-            _last_known(week.driver_positions),
-            DRIVER_LAST_KNOWN_COLUMNS,
-        ),
-        "rider_positions": _load(
-            "hailpath.rider_positions", week.rider_positions, RIDER_POSITION_COLUMNS
-        ),
-        "hotspot_history": _load(
-            "hailpath.hotspot_history", week.hotspots, HOTSPOT_COLUMNS
-        ),
-        "trip_last_status": _load(
-            "hailpath.trip_last_status",
-            _last_status(week.trip_events),
-            TRIP_LAST_STATUS_COLUMNS,
-        ),
+        "trip_events": Destination(week.trip_events, TRIP_EVENT_COLUMNS, 30),
+        "dispatch_offers": Destination(week.offer_events, DISPATCH_OFFER_COLUMNS, 90, "offered_at"),
+        "driver_positions": Destination(week.driver_positions, DRIVER_POSITION_COLUMNS, 2),
+        "driver_last_known": Destination(_last_known(week.driver_positions), DRIVER_LAST_KNOWN_COLUMNS),
+        "rider_positions": Destination(week.rider_positions, RIDER_POSITION_COLUMNS, 2),
+        "hotspot_history": Destination(week.hotspots, HOTSPOT_COLUMNS, 30, "computed_at"),
+        "trip_last_status": Destination(_last_status(week.trip_events), TRIP_LAST_STATUS_COLUMNS, 2),
     }
+
+
+def reconcile_trip_facts(trip_events: Destination, today: date) -> int:
+    # Each seeded lifecycle row is terminal and produces one fact.
+    return Destination(trip_events.rows, TRIP_EVENT_COLUMNS, 90).reconcile("trip_facts", today)
 
 
 def _last_known(positions: list[list]) -> list[list]:

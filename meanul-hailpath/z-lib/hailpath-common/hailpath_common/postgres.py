@@ -105,6 +105,12 @@ def read_connection():
         yield conn
 
 
+def dedicated_connection() -> Connection:
+    """Open an autocommit session for a lock that spans pooled transactions."""
+    port = config.integer("PG_PORT", 5432)
+    return Connection.connect(_connection_string(port), autocommit=True)
+
+
 def fetch_all(conn: Connection, sql: str, params: tuple | dict | None = None) -> list[dict]:
     """Run a query and return the rows as dictionaries.
 

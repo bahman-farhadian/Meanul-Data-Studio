@@ -21,6 +21,7 @@ erDiagram
     trip_request_outbox
     dispatch_active
     dispatch_outbox
+    bootstrap_seed
     passengers ||--|{ trips : rider_id
     drivers ||--o{ trips : driver_id
     drivers ||--|{ vehicles : driver_id

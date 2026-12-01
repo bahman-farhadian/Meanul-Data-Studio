@@ -212,6 +212,18 @@ services, Debezium, and the archiver.
 | `cache_state` | jsonb |
 | `created_at` | timestamptz NOT NULL DEFAULT now() |
 
+### `bootstrap_seed`
+
+| Column | Type |
+| --- | --- |
+| `singleton` | boolean PRIMARY KEY CHECK (singleton) |
+| `anchor_at` | timestamptz NOT NULL |
+| `warehouse_uuid` | uuid NOT NULL |
+| `settings` | jsonb NOT NULL |
+| `manifest` | jsonb |
+| `verified` | jsonb NOT NULL DEFAULT '{}'::jsonb |
+| `ready_at` | timestamptz |
+
 ## Kafka topics
 
 Produced by the named service. Consumed by ksqlDB and

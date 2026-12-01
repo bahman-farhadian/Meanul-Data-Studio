@@ -65,9 +65,8 @@ class Settings:
     skip_map_import: bool
 
     # --- switches --------------------------------------------------------
-    # Set to true to run bootstrap again on a database that already has data.
-    # Off by default: bootstrap is meant to be harmless when it starts a
-    # second time by accident.
+    # Refresh the reference-data steps of a completed installation.
+    # The recorded historical seed stays tied to its original window.
     force_reseed: bool
 
 
