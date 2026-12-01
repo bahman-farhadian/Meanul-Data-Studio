@@ -124,7 +124,9 @@ def _last_known(positions: list[list]) -> list[list]:
     """One last GPS row per driver, same column order as driver_positions."""
     latest: dict = {}
     for row in positions:
-        latest[row[0]] = row
+        previous = latest.get(row[0])
+        if previous is None or row[-1] > previous[-1]:
+            latest[row[0]] = row
     return list(latest.values())
 
 

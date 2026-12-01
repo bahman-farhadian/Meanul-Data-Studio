@@ -44,7 +44,7 @@ from decimal import Decimal
 import psycopg
 
 from hailpath_common import demand_calibration, postgres, redis_client, routing
-from hailpath_common.geo import day_period, distance_km, in_sim_tz, points_along_linestring
+from hailpath_common.geo import day_period, distance_km, in_sim_tz, points_along_linestring, to_millis
 from hailpath_common.ids import SEED_TRIP_DAY_CAPACITY, seed_trip_id
 from hailpath_common.logging import get_logger
 from hailpath_common.money import money, money_or_none
@@ -191,7 +191,9 @@ def _map_available() -> bool:
         return False
 
 
-def generate(settings: Settings, seed_value: int = 20250824) -> GeneratedWeek:
+def generate(
+    settings: Settings, seed_value: int = 20250824, *, anchor_at: datetime | None = None,
+) -> GeneratedWeek:
     """Invent the whole week and return it, ready to be written."""
     if not 0 <= settings.trips_per_day <= SEED_TRIP_DAY_CAPACITY:
         raise ValueError(f"HISTORY_TRIPS_PER_DAY must be between 0 and {SEED_TRIP_DAY_CAPACITY}")
@@ -214,7 +216,8 @@ def generate(settings: Settings, seed_value: int = 20250824) -> GeneratedWeek:
     # od_share() call would each independently query Postgres.
     demand_calibration.preload()
 
-    now_utc = datetime.now(tz=timezone.utc).replace(minute=0, second=0, microsecond=0)
+    now_utc = (anchor_at or datetime.now(tz=timezone.utc)).astimezone(timezone.utc)
+    now_utc = now_utc.replace(minute=0, second=0, microsecond=0)
     now_local = in_sim_tz(now_utc).replace(minute=0, second=0, microsecond=0)
     week = GeneratedWeek()
 
@@ -567,7 +570,7 @@ def _seed_offers(spec: _TripSpec, surge: float, rng: random.Random,
             "distance_to_pickup_m": offer.distance_to_pickup_m,
         })
         week.offer_events.append([
-            str(uuid.uuid4()), spec.trip_id, driver_id, offer.sequence,
+            _event_id("offer", spec.trip_id, offer.sequence), spec.trip_id, driver_id, offer.sequence,
             offer.status, spec.pickup_zone, offer.eta_seconds,
             offer.distance_to_pickup_m, surge, offer.response_s,
             offered_at, responded_at or (offer.expires_at + shift),
@@ -732,7 +735,7 @@ def _finish_trip(
 
     for step, (lat, lon) in enumerate(path):
         share = step / max(steps - 1, 1)
-        moment = started_at + timedelta(seconds=int(actual_s * share))
+        moment = started_at + timedelta(milliseconds=round(actual_s * 1000 * share))
         week.driver_positions.append(
             [spec.driver, spec.trip_id, "on_trip", lat, lon,
              float(rng.uniform(0, 360)), float(route_km / (actual_s / 3600) if actual_s else 0),
@@ -765,7 +768,7 @@ def _hotspot_history(
             waiting = int(score * rng.randint(5, 40))
             free = max(int((1.05 - score) * rng.randint(5, 40)), 0)
             week.hotspots.append(
-                [str(uuid.uuid4()), zid, period, score, waiting, free,
+                [_event_id("hotspot", zid, to_millis(moment)), zid, period, score, waiting, free,
                  _surge_from_score(score), moment]
             )
 
@@ -804,6 +807,11 @@ def _trip_row(**kwargs) -> dict:
     }
 
 
+def _event_id(family: str, *key: int | str) -> str:
+    identity = ":".join(str(part) for part in key)
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"urn:hailpath:seed:{family}:{identity}"))
+
+
 def _event_row(trip_id, rider, driver, status, zone, dropoff_zone, route_km,
                predicted_s, actual_s, surge, estimate, final, moment,
                hotspot_score: float | None = None,
@@ -815,19 +823,17 @@ def _event_row(trip_id, rider, driver, status, zone, dropoff_zone, route_km,
 
     The column order matches warehouse.TRIP_EVENT_COLUMNS.
 
-    event_id is minted here rather than carried, because a seeded row never
-    crossed Kafka - there is no producer envelope to inherit. It is still a
-    real unique id, which is what the warehouse's uniqueness bar counts and
-    what keeps a re-run of the seed from silently doubling every trip.
+    Seeded trips have one terminal event each. The same trip produces
+    the same event ID on retry so ClickHouse can apply the storage key.
     """
     delta = None if (actual_s is None or predicted_s is None) else actual_s - predicted_s
     longer = None if delta is None else int(delta > 0)
-    # Same 0.6 cut the live sink uses (HOTSPOT_SCORE_THRESHOLD). Seeded
+    # Same as the default city-service hotspot threshold. Seeded
     # rows used to leave both columns NULL, so every hotspot dashboard
     # on history was empty (confirmed: has_hotspot_score = 0 / 2000).
     is_hotspot = None if hotspot_score is None else int(hotspot_score >= 0.6)
     return [
-        str(uuid.uuid4()),
+        _event_id("trip", trip_id),
         trip_id, rider, driver, status, zone, dropoff_zone,
         passenger_count, vehicle_type,
         route_km, predicted_s, actual_s, delta, longer,
