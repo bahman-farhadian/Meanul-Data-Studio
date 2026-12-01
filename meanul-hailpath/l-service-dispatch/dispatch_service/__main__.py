@@ -179,6 +179,8 @@ def announce(producer: outbox.Writer, trip: ActiveTrip, status: str,
             "predicted_duration_s": trip.predicted_duration_s,
             "actual_duration_s": actual_duration_s,
             "surge_multiplier": trip.surge_multiplier,
+            "hotspot_score": trip.hotspot_score,
+            "is_hotspot_trip": trip.is_hotspot_trip,
             "fare_estimate": money_or_none(trip.fare_estimate),
             "fare_final": money_or_none(fare_final),
             "driver_payout": money_or_none(driver_payout),
@@ -598,7 +600,8 @@ def assign(request: dict, redis_driver, redis_demand,
     # Surge is read before the offers go out, not after: it is one of the
     # two things that decides whether a driver accepts, so it has to be the
     # number that was actually in force when they were asked.
-    surge = pricing.surge_for(redis_demand, zone_id, period)
+    quote = pricing.quote_for(redis_demand, zone_id, utc_now())
+    surge = quote.surge
 
     candidates = [existing_accept] if existing_accept is not None else find_candidates(
         redis_driver, pickup_lat, pickup_lon, search_radius_km, vehicle_type,
@@ -607,7 +610,7 @@ def assign(request: dict, redis_driver, redis_demand,
     if reserved_drivers:
         candidates = [candidate for candidate in candidates if candidate[0] not in reserved_drivers]
     if not candidates:
-        return _no_driver(request, trip_id, zone_id, [], surge)
+        return _no_driver(request, trip_id, zone_id, [], quote)
 
     # The trip's own route comes BEFORE the offer chain, and the order is
     # the point rather than an optimisation. It used to come after, so a
@@ -628,7 +631,7 @@ def assign(request: dict, redis_driver, redis_demand,
         # The two points are not connected in the imported map. Treated the
         # same as having nobody to send: the rider cannot be served.
         log.warning("no route found", extra={"trip_id": trip_id})
-        return _no_driver(request, trip_id, zone_id, [], surge)
+        return _no_driver(request, trip_id, zone_id, [], quote)
     route_km, predicted_s, route_wkt = computed
 
     # The offer chain. Every driver asked is recorded, including the ones
@@ -641,7 +644,7 @@ def assign(request: dict, redis_driver, redis_demand,
             surge, now, rng,
         )
     if winner is None:
-        return _no_driver(request, trip_id, zone_id, offers, surge)
+        return _no_driver(request, trip_id, zone_id, offers, quote)
 
     driver_id, driver_lon, driver_lat = next(
         (did, lon, lat) for did, lon, lat, _, _ in candidates if did == winner
@@ -675,6 +678,8 @@ def assign(request: dict, redis_driver, redis_demand,
         next_change_at=first_change_at(matched_at, rng),
         passenger_count=int(request.get("passenger_count") or 1),
         requested_vehicle_type=vehicle_type,
+        hotspot_score=quote.hotspot_score,
+        is_hotspot_trip=quote.is_hotspot_trip,
         requested_at=_as_datetime(request.get("requested_at")),
         matched_at=matched_at,
         route_wkt=route_wkt,
@@ -729,7 +734,7 @@ def _as_datetime(value) -> datetime | None:
 
 
 def _no_driver(request: dict, trip_id: int, zone_id: int,
-               offers: list[Offer], surge: float | None) -> str | None:
+               offers: list[Offer], quote: pricing.Quote) -> str | None:
     """Record and announce that nobody could take this trip.
 
     `offers` is the chain that got here when there was one. An unmatched
@@ -758,7 +763,7 @@ def _no_driver(request: dict, trip_id: int, zone_id: int,
         if cur.rowcount != 1:
             return ALREADY_HANDLED
         write_offers(cur, trip_id, offers)
-        announce_offers(outbox.Writer(cur, OFFER_TOPIC), trip_id, zone_id, surge or 1.0, offers, ended)
+        announce_offers(outbox.Writer(cur, OFFER_TOPIC), trip_id, zone_id, quote.surge, offers, ended)
         outbox.Writer(cur, LIFECYCLE_TOPIC).send(
             key=trip_id,
             value={
@@ -773,7 +778,9 @@ def _no_driver(request: dict, trip_id: int, zone_id: int,
                 "route_km": None,
                 "predicted_duration_s": None,
                 "actual_duration_s": None,
-                "surge_multiplier": surge,
+                "surge_multiplier": quote.surge,
+                "hotspot_score": quote.hotspot_score,
+                "is_hotspot_trip": quote.is_hotspot_trip,
                 "fare_estimate": None,
                 "fare_final": None,
                 "driver_payout": None,

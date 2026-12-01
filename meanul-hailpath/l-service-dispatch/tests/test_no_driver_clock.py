@@ -60,12 +60,14 @@ def test_no_driver_end_is_not_before_the_request(monkeypatch):
         2026100800000001,
         1,
         [],
-        1.0,
+        dispatch.pricing.Quote(1.0, 0.4, False),
     )
 
     assert len(sent) == 1
     value = sent[0]["value"]
     assert value["status"] == "no_driver_found"
+    assert value["hotspot_score"] == 0.4
+    assert value["is_hotspot_trip"] is False
     assert value["ended_at"] == int(when_closed.timestamp() * 1000)
     assert value["event_time"] == value["ended_at"]
     assert value["ended_at"] > int(requested.timestamp() * 1000)

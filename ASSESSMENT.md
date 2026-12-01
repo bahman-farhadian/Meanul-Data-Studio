@@ -478,13 +478,14 @@ Hotspots and `segment_traffic` updates.
 
 #### `n-service-clickhouse-sink`
 
-Kafka → Redis enrich → ClickHouse tables.
+Kafka → ClickHouse tables. Dispatch freezes hotspot context at quote time.
 
 | Bar | Pass | Fail | Instrument |
 | --- | --- | --- | --- |
 | Freshness | `make profile` section 1: `trip_events` and `driver_positions` `behind_min` small on a live stack | `newest` stuck | `make profile` |
 | Lag | `make lag` group `clickhouse-sink` returns toward 0 after a burst | Lag only growing | `make lag` |
 | Live rows | After live traffic, `rows_per_trip` on `trip_events` > 1 (lifecycle walk). Bootstrap alone is one row per seeded trip. | Live stack with `rows_per_trip` = 1 forever | `make profile` section 2 |
+| Hotspot replay | A replay preserves the quote-time score and classification, even after the city's score changes | A different annotation on the same logical event after a retry | `make verify-walk`; `make verify-sample` |
 
 #### `o-service-archiver`
 

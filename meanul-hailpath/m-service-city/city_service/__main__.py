@@ -219,7 +219,9 @@ def _publish_scores(
             # scores behind for six hours at most instead of for ever.
             pipe.set(
                 redis_client.hotspot_key(zone_id, period),
-                json.dumps(payload),
+                json.dumps({
+                    **payload, "computed_at": event_time, "is_hotspot_trip": score >= threshold,
+                }),
                 ex=ttl_seconds,
             )
 

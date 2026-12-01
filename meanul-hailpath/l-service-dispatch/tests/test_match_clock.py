@@ -39,7 +39,7 @@ def test_matched_at_is_after_the_route_and_not_before_the_request(monkeypatch, r
 
     monkeypatch.setattr(dispatch, "utc_now", utc_now)
     monkeypatch.setattr(dispatch.routing, "route", route)
-    monkeypatch.setattr(dispatch.pricing, "surge_for", lambda *_a, **_k: 1.0)
+    monkeypatch.setattr(dispatch.pricing, "quote_for", lambda *_a: dispatch.pricing.Quote())
     monkeypatch.setattr(
         dispatch, "find_candidates",
         lambda *_a, **_k: [(1, -73.99, 40.75, 60, 400)],

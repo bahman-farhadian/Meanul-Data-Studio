@@ -1,8 +1,8 @@
 # n-service-clickhouse-sink — every event into the analytics database
 
 The last step of the pipeline, and the only writer ClickHouse has while the
-stack runs. It reads every topic, adds the context Kafka does not carry, and
-inserts in batches.
+stack runs. It reads domain events, derives duration errors, and inserts
+in batches.
 
 Built last on purpose: it is the piece that needs data from every other
 service before it is worth running at all.
@@ -23,23 +23,14 @@ would count the same trip twice.
 
 ## The enrichment
 
-A trip event arrives knowing its own numbers but not the context around it.
-The sink adds two things:
+Dispatch captures the pickup-zone score and its hotspot classification at
+quote time and persists them with the lifecycle events. The sink uses those
+fields unchanged. During replay, a legacy event without quote context keeps
+any annotation already stored for its event ID. An unseen event without quote
+context gets null hotspot fields.
 
-- **How busy the pickup zone was**, read from Redis, and whether that makes
-  it a hotspot trip.
-- **How far the real duration drifted from the predicted one** —
-  `duration_delta_s` and `took_longer_than_predicted`. That is the number
-  behind the "trips slower than predicted" panel, and it is the honest test
-  of whether the traffic-aware routing is any good.
-
-Both come from Redis, never from the OLTP database. That is the rule the
-whole stack is built on, and the sink is the busiest reader in it — one
-lookup per message against PostgreSQL would be the fastest way to overload
-that one database.
-
-Even Redis is not asked per message: demand scores are read in one go and
-reused for half a minute, because that is how often they change.
+The sink derives `duration_delta_s` and `took_longer_than_predicted` from the
+predicted and actual durations on the event.
 
 ## Batching, and why the timer matters
 
@@ -78,8 +69,6 @@ here.
 | --- | --- | --- |
 | `SINK_BATCH_ROWS` | `5000` | Rows collected before an insert. |
 | `SINK_FLUSH_SECONDS` | `5.0` | How long rows may wait, whatever the count. |
-| `SINK_HOTSPOT_REFRESH_SECONDS` | `30.0` | How often demand scores are re-read. |
-| `HOTSPOT_SCORE_THRESHOLD` | `0.6` | The score at which a trip counts as a hotspot trip. |
 | `CH_*` | `hailpath-clickhouse`, `hailpath` | The one ClickHouse; password must match piece e. |
 | `KAFKA_*`, `REDIS_*` | see `.env.example` | Connections; passwords must match pieces b and c. |
 
@@ -106,9 +95,9 @@ docker compose exec hailpath-kafka /opt/kafka/bin/kafka-consumer-groups.sh \
   --bootstrap-server hailpath-kafka:9092 --describe --group clickhouse-sink
 ```
 
-Healthy looks like: row counts rising steadily, `duration_delta_s` and
-`hotspot_score` filled in on completed trips, and consumer lag that stays
-flat or returns to flat after a burst.
+Healthy looks like row counts rising steadily, `duration_delta_s` filled in
+when both durations are available, `hotspot_score` consistent across
+lifecycle rows with quote context, and consumer lag that settles after a burst.
 
 Lag that only grows means one of two things: the batch settings are too
 small for the message rate, or ClickHouse is refusing inserts — check its
@@ -116,8 +105,6 @@ logs for a memory limit before changing anything here.
 
 ## Where the numbers end up
 
-The hourly summary that Grafana reads is filled automatically by
-a materialized view inside ClickHouse as these rows land, so nothing here has
-to maintain it. That view runs per node, which is why every query against
-`hailpath.trip_stats_hourly` aggregates — see
-[`../e-infra-clickhouse/README.md`](../e-infra-clickhouse/README.md#reading-the-hourly-summary-correctly).
+ClickHouse refreshes the hourly summary from canonical trip facts.
+Grafana queries aggregate `hailpath.trip_stats_hourly` at the requested
+grain. See the [ClickHouse design](../e-infra-clickhouse/clickhouse-design.md).

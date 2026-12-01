@@ -72,6 +72,8 @@ class ActiveTrip:
     # passenger_count was produced on the request topic and dropped.
     passenger_count: int = 1
     requested_vehicle_type: str = "economy"
+    hotspot_score: float | None = None
+    is_hotspot_trip: bool | None = None
 
     # The trip's own clock. Kept on the trip rather than read back from
     # PostgreSQL every time a message is announced: the milestone times ride

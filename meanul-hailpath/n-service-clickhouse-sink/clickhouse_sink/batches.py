@@ -68,6 +68,36 @@ COLUMNS = {
     ],
 }
 
+TRIP_EVENTS = "hailpath.trip_events"
+HOTSPOT_SCORE_INDEX = COLUMNS[TRIP_EVENTS].index("hotspot_score")
+HOTSPOT_FLAG_INDEX = COLUMNS[TRIP_EVENTS].index("is_hotspot_trip")
+PREVIOUS_HOTSPOTS_SQL = """
+    SELECT toString(event_id), hotspot_score, is_hotspot_trip
+    FROM hailpath.trip_events FINAL
+    WHERE event_id IN {event_ids:Array(UUID)}
+      AND (hotspot_score IS NOT NULL OR is_hotspot_trip IS NOT NULL)
+"""
+
+
+def _preserve_hotspots(rows: list[list]) -> None:
+    # Legacy events may be replayed after an upgrade. Carry forward any
+    # score already on the same warehouse event without re-enriching it.
+    unannotated = [
+        row for row in rows
+        if row[HOTSPOT_SCORE_INDEX] is None and row[HOTSPOT_FLAG_INDEX] is None
+    ]
+    if not unannotated:
+        return
+    previous = {
+        event_id: (score, flag)
+        for event_id, score, flag in clickhouse.client().query(
+            PREVIOUS_HOTSPOTS_SQL,
+            parameters={"event_ids": list({str(row[0]) for row in unannotated})},
+        ).result_rows
+    }
+    for row in unannotated:
+        row[HOTSPOT_SCORE_INDEX], row[HOTSPOT_FLAG_INDEX] = previous.get(str(row[0]), (None, None))
+
 
 @dataclass
 class Batches:
@@ -97,6 +127,8 @@ class Batches:
         for table, rows in self.rows.items():
             if not rows:
                 continue
+            if table == TRIP_EVENTS:
+                _preserve_hotspots(rows)
             clickhouse.insert_rows(table, rows, COLUMNS[table])
             sent += len(rows)
             rows.clear()

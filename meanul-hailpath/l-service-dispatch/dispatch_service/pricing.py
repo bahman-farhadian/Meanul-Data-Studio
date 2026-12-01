@@ -13,33 +13,47 @@ price is stored on the trip so it can be explained afterwards.
 """
 
 import json
+import math
+from dataclasses import dataclass
+from datetime import datetime
 
 from hailpath_common import redis_client
-from hailpath_common.logging import get_logger
-
-log = get_logger(__name__)
+from hailpath_common.geo import day_period, to_millis
 
 
-def surge_for(redis, zone_id: int, period: str) -> float:
-    """How much to multiply the price by in this zone right now.
+@dataclass(frozen=True)
+class Quote:
+    surge: float = 1.0
+    hotspot_score: float | None = None
+    is_hotspot_trip: bool | None = None
 
-    1.0 when nothing is known. A missing hotspot score should mean ordinary
-    prices, never a guess that charges somebody more.
-    """
-    raw = redis.get(redis_client.hotspot_key(zone_id, period))
+
+def quote_for(redis, zone_id: int, quoted_at: datetime) -> Quote:
+    """Capture the pickup zone's score alongside the fare multiplier."""
+    raw = redis.get(redis_client.hotspot_key(zone_id, day_period(quoted_at)))
     if not raw:
-        return 1.0
+        return Quote()
     try:
         hotspot = json.loads(raw)
-    except json.JSONDecodeError:
-        return 1.0
+        score = float(hotspot["demand_score"])
+        surge = float(hotspot.get("surge_multiplier", from_score(score)))
+    except (KeyError, TypeError, ValueError):
+        return Quote()
+    if not 0.0 <= score <= 1.0 or not math.isfinite(surge) or surge < 1.0:
+        return Quote()
 
-    if "surge_multiplier" in hotspot:
-        return float(hotspot["surge_multiplier"])
-
-    # Older entries only carry the score, so derive the multiplier the same
-    # way city-service does.
-    return from_score(float(hotspot.get("demand_score", 0.0)))
+    observed = hotspot.get("computed_at")
+    if observed is None:
+        # A cache entry from before the event-time rollout can still price
+        # the ride until it expires. It has no dated observation to attach.
+        return Quote(surge)
+    if not isinstance(observed, int):
+        return Quote()
+    age_ms = to_millis(quoted_at) - observed
+    if not 0 <= age_ms <= redis_client.HOTSPOT_TTL_SECONDS * 1000:
+        return Quote()
+    flag = hotspot.get("is_hotspot_trip")
+    return Quote(surge, score, flag if isinstance(flag, bool) else None)
 
 
 def from_score(score: float) -> float:

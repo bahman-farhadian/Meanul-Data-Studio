@@ -180,6 +180,7 @@ def test_warehouse_totals_survive_replay_after_offset_commit_failure(warehouse, 
             "status": "completed", "pickup_zone_id": zone_id, "dropoff_zone_id": 1,
             "fare_final": Decimal("12.34"), "driver_payout": Decimal("9.87"),
             "predicted_duration_s": 90, "actual_duration_s": 120,
+            "hotspot_score": 0.8, "is_hotspot_trip": True,
         }),
         ("dispatch_offers", {
             **common, "event_id": uuid.uuid4(), "sequence": 1,
@@ -196,13 +197,11 @@ def test_warehouse_totals_survive_replay_after_offset_commit_failure(warehouse, 
         shutdown = SimpleNamespace(requested=False)
         consumer = Mock()
         consumer.poll_once.side_effect = [(topic, str(trip_id), event) for topic, event in events]
-        hotspots = Mock()
-        hotspots.score.return_value = None
         if fail_commit:
             consumer.commit.side_effect = RuntimeError("interrupted before offset commit")
 
         def collect(topic, event):
-            _collect(batches, topic, event, hotspots, 0.6)
+            _collect(batches, topic, event)
             shutdown.requested = consumer.poll_once.call_count == len(events)
 
         return consume(consumer, batches, shutdown, collect)
@@ -221,6 +220,8 @@ def test_warehouse_totals_survive_replay_after_offset_commit_failure(warehouse, 
 
         return (
             row("SELECT count() FROM hailpath.trip_events FINAL WHERE trip_id = {trip:UInt64}"),
+            row("SELECT hotspot_score, is_hotspot_trip FROM hailpath.trip_events FINAL "
+                "WHERE trip_id = {trip:UInt64}"),
             row("SELECT count() FROM hailpath.trip_facts FINAL WHERE trip_id = {trip:UInt64}"),
             row("SELECT count() FROM hailpath.dispatch_offers FINAL WHERE trip_id = {trip:UInt64}"),
             row("SELECT sum(completed_trips), sum(revenue), sum(payout_total) "
@@ -237,7 +238,7 @@ def test_warehouse_totals_survive_replay_after_offset_commit_failure(warehouse, 
     with pytest.raises(RuntimeError, match="interrupted before offset commit"):
         consume_once(fail_commit=True)
     money = (1, Decimal("12.34"), Decimal("9.87"))
-    expected = ((1,), (1,), (1,), money, money, (1, 1), (1,), (1,))
+    expected = ((1,), (0.8, 1), (1,), (1,), money, money, (1, 1), (1,), (1,))
     assert totals() == expected
 
     warehouse.command("SYSTEM STOP MERGES hailpath.trip_events")
@@ -248,6 +249,13 @@ def test_warehouse_totals_survive_replay_after_offset_commit_failure(warehouse, 
             parameters={"trip": trip_id},
         ).result_rows
         assert physical_count == [(2,)]
+        assert totals() == expected
+
+        # A retained producer record can arrive without new optional fields.
+        completed = events[0][1]
+        completed.pop("hotspot_score")
+        completed.pop("is_hotspot_trip")
+        assert consume_once() == 5
         assert totals() == expected
     finally:
         warehouse.command("SYSTEM START MERGES hailpath.trip_events")

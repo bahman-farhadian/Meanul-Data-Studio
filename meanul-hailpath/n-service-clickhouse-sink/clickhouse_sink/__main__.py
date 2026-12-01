@@ -1,4 +1,4 @@
-"""Write every event into ClickHouse, with the parts Kafka does not carry.
+"""Write Kafka events into ClickHouse.
 
 The sink is the last step of the pipeline and the only writer the analytics
 database has. It does three things:
@@ -7,23 +7,18 @@ database has. It does three things:
 large inserts and punishes small ones, so a row at a time would turn a
 healthy cluster into a merge queue.
 
-**Enriches.** A trip event arrives knowing its own numbers but not the
-context around it: how busy the pickup zone was, and therefore whether it
-counts as a hotspot trip. That comes from Redis - never from the OLTP
-database, which is the rule the whole stack is built on.
+**Enriches.** Duration error is derived from the event's predicted and
+actual duration. Dispatch supplies the hotspot fields captured at quote time.
 
 **Commits last.** Kafka offsets advance only after collection and inserts
 succeed. After a crash, ClickHouse may see the same rows again. Its
 replacement keys identify those replays even when the process cache is empty.
 """
 
-import json
 import sys
-import time
 from collections.abc import Callable
 
 from hailpath_common import config, redis_client
-from hailpath_common.geo import day_period, utc_now
 from hailpath_common.kafka import AvroTopicConsumer
 from hailpath_common.lifecycle import Shutdown, wait_for_bootstrap
 from hailpath_common.logging import get_logger, setup_logging
@@ -44,43 +39,6 @@ TOPICS = [
 ]
 
 
-class HotspotCache:
-    """The demand score of each zone, refreshed on a timer.
-
-    Looking a score up in Redis for every trip event would be one round trip
-    per message. The scores only change every half minute anyway, so they are
-    read in one go and reused until they are stale.
-    """
-
-    def __init__(self, redis, refresh_seconds: float) -> None:
-        self._redis = redis
-        self._refresh_seconds = refresh_seconds
-        self._scores: dict[int, float] = {}
-        self._loaded_at = 0.0
-
-    def score(self, zone_id: int | str | None) -> float | None:
-        if zone_id is None or zone_id == "":
-            return None
-        if time.monotonic() - self._loaded_at >= self._refresh_seconds:
-            self._reload()
-        return self._scores.get(int(zone_id))
-
-    def _reload(self) -> None:
-        period = day_period(utc_now())
-        scores: dict[int, float] = {}
-        for key in self._redis.scan_iter(match=f"hotspot:*:{period}", count=200):
-            raw = self._redis.get(key)
-            if not raw:
-                continue
-            try:
-                zone_id = int(key.split(":")[1])
-                scores[zone_id] = float(json.loads(raw)["demand_score"])
-            except (IndexError, KeyError, ValueError, TypeError):
-                continue
-        self._scores = scores
-        self._loaded_at = time.monotonic()
-
-
 def main() -> int:
     setup_logging("hailpath-clickhouse-sink")
     shutdown = Shutdown()
@@ -89,17 +47,12 @@ def main() -> int:
         max_rows=config.integer("SINK_BATCH_ROWS", 5000),
         max_seconds=config.number("SINK_FLUSH_SECONDS", 5.0),
     )
-    hotspot_threshold = config.number("HOTSPOT_SCORE_THRESHOLD", 0.6)
     # Avoid redundant inserts during this process's lifetime. After a
     # restart the warehouse resolves the replay using stable event keys.
     seen = SeenEvents(config.integer("SINK_SEEN_EVENTS", 500_000))
 
-    # This service's only Redis read is hotspot scores, to decide whether a
-    # trip counts as a hotspot trip - its whole domain is DB_DEMAND.
-    redis = redis_client.primary(redis_client.DB_DEMAND)
     wait_for_bootstrap(redis_client.primary(redis_client.DB_SYSTEM), shutdown)
 
-    hotspots = HotspotCache(redis, config.number("SINK_HOTSPOT_REFRESH_SECONDS", 30.0))
     consumer = AvroTopicConsumer(
         topics=TOPICS,
         group_id=config.optional("KAFKA_GROUP_ID", "hailpath-clickhouse-sink"),
@@ -111,7 +64,7 @@ def main() -> int:
     try:
         def collect(topic, value):
             if value and seen.accept(value.get("event_id")):
-                _collect(batches, topic, value, hotspots, hotspot_threshold)
+                _collect(batches, topic, value)
 
         written = consume(consumer, batches, shutdown, collect)
     finally:
@@ -141,8 +94,7 @@ def consume(consumer: AvroTopicConsumer, batches: Batches, shutdown: Shutdown,
     return written
 
 
-def _collect(batches: Batches, topic: str, value: dict,
-             hotspots: HotspotCache, threshold: float) -> None:
+def _collect(batches: Batches, topic: str, value: dict) -> None:
     """Turn one message into one row waiting to be inserted."""
     if topic == "driver_location":
         zone_id = _zone(value.get("zone_id"))
@@ -204,8 +156,8 @@ def _collect(batches: Batches, topic: str, value: dict,
         delta = None if (predicted is None or actual is None) else actual - predicted
         longer = None if delta is None else int(delta > 0)
 
-        score = hotspots.score(value.get("pickup_zone_id"))
-        is_hotspot = None if score is None else int(score >= threshold)
+        score = value.get("hotspot_score")
+        is_hotspot = value.get("is_hotspot_trip")
 
         pickup_zone = _zone(value.get("pickup_zone_id"))
         dropoff_zone = _zone(value.get("dropoff_zone_id"))
@@ -218,7 +170,8 @@ def _collect(batches: Batches, topic: str, value: dict,
             value.get("passenger_count") or 1,
             value.get("requested_vehicle_type") or "economy",
             value.get("route_km"), predicted, actual, delta, longer,
-            value.get("surge_multiplier"), score, is_hotspot,
+            value.get("surge_multiplier"), score,
+            int(is_hotspot) if is_hotspot is not None else None,
             value.get("fare_estimate"), value.get("fare_final"),
             value.get("driver_payout"),
             value.get("payment_method"), value.get("cancellation_reason"),

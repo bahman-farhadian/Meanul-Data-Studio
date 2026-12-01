@@ -441,7 +441,8 @@ def test_every_trip_field_on_the_wire_has_a_home_in_both_stores():
     envelope_only = {"event_version", "producer", "correlation_id", "event_id"}
     # event_time is when the status change happened; the trip's own clock
     # is the six milestone columns, which trips does have.
-    wire_only = {"event_time"}
+    # Dispatch persists quote context in its recovery snapshot and outbox.
+    wire_only = {"event_time", "hotspot_score", "is_hotspot_trip"}
 
     missing_in_pg = sorted((avro - envelope_only - wire_only) - pg)
     assert missing_in_pg == [], (

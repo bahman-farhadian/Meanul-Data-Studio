@@ -63,7 +63,7 @@ def test_live_state_is_json_serializable_with_decimal_money():
     assert json.loads(encoded)["trip_id"] == 1
 
 
-def test_dispatch_snapshot_restores_clock_distance_and_money():
+def test_dispatch_snapshot_restores_clock_distance_money_and_quote_context():
     trip = _trip(
         status="in_progress",
         matched_at=NOW - timedelta(minutes=5),
@@ -71,6 +71,8 @@ def test_dispatch_snapshot_restores_clock_distance_and_money():
         arrived_at=NOW - timedelta(minutes=2),
         started_at=NOW,
         next_change_at=NOW + timedelta(seconds=880),
+        hotspot_score=0.8,
+        is_hotspot_trip=True,
         route_wkt="LINESTRING(-73.98 40.75, -74.01 40.71)",
         _trip_path=[(40.75, -73.98), (40.71, -74.01)],
     )
@@ -80,6 +82,8 @@ def test_dispatch_snapshot_restores_clock_distance_and_money():
     assert snapshot(recovered) == saved
     assert recovered._trip_path is None
     assert recovered.fare_estimate == Decimal("24.80")
+    assert recovered.hotspot_score == 0.8
+    assert recovered.is_hotspot_trip is True
     assert recovered.next_change_at == trip.next_change_at
     assert recovered.progress(NOW + timedelta(seconds=440)) == 0.5
 
