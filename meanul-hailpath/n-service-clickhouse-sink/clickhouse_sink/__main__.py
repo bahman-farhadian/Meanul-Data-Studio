@@ -90,10 +90,8 @@ def main() -> int:
         max_seconds=config.number("SINK_FLUSH_SECONDS", 5.0),
     )
     hotspot_threshold = config.number("HOTSPOT_SCORE_THRESHOLD", 0.6)
-    # Offsets are committed after a batch is written, so a crash in between
-    # replays that batch. This is what refuses the replay - ClickHouse will
-    # not, see clickhouse_sink.seen. Sized well above the largest window
-    # that can be in flight, which is what makes it a guarantee.
+    # Avoid redundant inserts during this process's lifetime. After a
+    # restart the warehouse resolves the replay using stable event keys.
     seen = SeenEvents(config.integer("SINK_SEEN_EVENTS", 500_000))
 
     # This service's only Redis read is hotspot scores, to decide whether a

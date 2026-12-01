@@ -157,33 +157,38 @@ SELECT count() AS rows, uniqExact(rider_id) AS riders, uniqExact(zone_id) AS zon
        round(quantile(0.5)(accuracy_m),1) AS accuracy_p50
 FROM hailpath.rider_positions;
 
-SELECT '=== 12. the rollup — sum() matches the raw completed count ===' AS section FORMAT TSVRaw;
--- trip_stats_hourly is a SummingMergeTree. Matching keys merge in the
--- background, so a query must sum() before it treats a row as the total.
--- If rollup_trips and direct_trips match, that rule is right.
+SELECT '=== 12. completed trips, revenue and payout in closed UTC days ===' AS section FORMAT TSVRaw;
+-- Compare the two refresh targets with the canonical facts. Skip the
+-- current day so live arrivals between refreshes do not move the totals.
+WITH toDate(now('UTC')) AS today_utc
 SELECT
-    (SELECT sum(completed_trips) FROM hailpath.trip_stats_hourly)                       AS rollup_trips,
-    (SELECT count() FROM hailpath.trip_events WHERE status='completed')                 AS direct_trips,
-    (SELECT round(sum(revenue),0) FROM hailpath.trip_stats_hourly)                      AS rollup_revenue,
-    (SELECT round(sum(fare_final),0) FROM hailpath.trip_events WHERE status='completed') AS direct_revenue,
-    (SELECT count() FROM hailpath.trip_stats_hourly)                                    AS rollup_rows,
-    (SELECT uniqExact((hour, pickup_zone_id)) FROM hailpath.trip_stats_hourly)          AS distinct_hour_zone;
+    (SELECT (sum(completed_trips), sum(revenue), sum(payout_total))
+     FROM hailpath.trip_stats_hourly WHERE toDate(hour) < today_utc) AS hourly_totals,
+    (SELECT (sum(completed_trips), sum(revenue), sum(payout_total))
+     FROM hailpath.trip_stats_daily WHERE day < today_utc) AS daily_totals,
+    (SELECT (count(), sum(fare_final), sum(driver_payout))
+     FROM hailpath.trip_facts FINAL
+     WHERE final_status = 'completed' AND event_date < today_utc) AS fact_totals;
 
 SELECT '=== 13. uniqueness — the bar the whole envelope rests on ===' AS section FORMAT TSVRaw;
--- ClickHouse does not deduplicate on its own, so every count above is only
--- as trustworthy as this. rows and unique_events must be equal, and
--- zero_event_id must be zero, on every table. A gap means a replayed batch
--- was written twice and the sink's event_id guard did not catch it.
+-- Compare logical rows with distinct event IDs. This measures the rows
+-- visible before background merges, after applying each storage key.
 SELECT * FROM (
     SELECT 'trip_events' AS tbl, count() AS rows, uniqExact(event_id) AS unique_events,
            countIf(event_id = toUUID('00000000-0000-0000-0000-000000000000')) AS zero_event_id
-    FROM hailpath.trip_events
+    FROM hailpath.trip_events FINAL
     UNION ALL SELECT 'dispatch_offers', count(), uniqExact(event_id),
            countIf(event_id = toUUID('00000000-0000-0000-0000-000000000000'))
-    FROM hailpath.dispatch_offers
+    FROM hailpath.dispatch_offers FINAL
+    UNION ALL SELECT 'trip_facts', count(), uniqExact(event_id),
+           countIf(event_id = toUUID('00000000-0000-0000-0000-000000000000'))
+    FROM hailpath.trip_facts FINAL
     UNION ALL SELECT 'hotspot_history', count(), uniqExact(event_id),
            countIf(event_id = toUUID('00000000-0000-0000-0000-000000000000'))
-    FROM hailpath.hotspot_history
+    FROM hailpath.hotspot_history FINAL
+    UNION ALL SELECT 'segment_traffic_history', count(), uniqExact(event_id),
+           countIf(event_id = toUUID('00000000-0000-0000-0000-000000000000'))
+    FROM hailpath.segment_traffic_history FINAL
 ) ORDER BY tbl;
 
 SELECT '=== 14. the matching funnel — what dispatch_offers makes answerable ===' AS section FORMAT TSVRaw;

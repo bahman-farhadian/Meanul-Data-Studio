@@ -15,10 +15,8 @@
 SELECT '=== data-quality bars ===' AS section FORMAT TSVRaw;
 
 WITH
--- Uniqueness, first, because every other count here depends on it.
--- ClickHouse does not deduplicate: ReplacingMergeTree collapses only
--- eventually, only within a partition, and only on merge. If this fails,
--- nothing below it means anything.
+-- Check uniqueness after applying the storage key, independent of merge
+-- timing. This also catches one event ID written under different keys.
 -- Q0 first, because every bar after it counts VIOLATIONS - and a count of
 -- violations is zero on an empty warehouse, which is a worse answer than
 -- no answer: it says the data is sound when there is no data. Checked as
@@ -37,17 +35,21 @@ nothing_to_judge AS (
          + ((SELECT count() FROM hailpath.trip_facts) = 0) AS n
 ),
 dupes AS (
-    -- Small tables only. uniqExact on driver_positions OOMs a 2g cgroup.
-    -- Positions have no event_id; last-known is ReplacingMergeTree.
+    -- Check event ID uniqueness on business and enrichment streams only.
     SELECT
-        (SELECT count() - uniq(event_id) FROM hailpath.trip_events)
-      + (SELECT count() - uniq(event_id) FROM hailpath.dispatch_offers)
-      + (SELECT count() - uniq(event_id) FROM hailpath.hotspot_history) AS n
+        (SELECT count() - uniqExact(event_id) FROM hailpath.trip_events FINAL)
+      + (SELECT count() - uniqExact(event_id) FROM hailpath.dispatch_offers FINAL)
+      + (SELECT count() - uniqExact(event_id) FROM hailpath.trip_facts FINAL)
+      + (SELECT count() - uniqExact(event_id) FROM hailpath.hotspot_history FINAL)
+      + (SELECT count() - uniqExact(event_id) FROM hailpath.segment_traffic_history FINAL) AS n
 ),
 blank_ids AS (
     SELECT
-        (SELECT countIf(event_id = toUUID('00000000-0000-0000-0000-000000000000')) FROM hailpath.trip_events)
-      + (SELECT countIf(event_id = toUUID('00000000-0000-0000-0000-000000000000')) FROM hailpath.dispatch_offers) AS n
+        (SELECT countIf(event_id = toUUID('00000000-0000-0000-0000-000000000000')) FROM hailpath.trip_events FINAL)
+      + (SELECT countIf(event_id = toUUID('00000000-0000-0000-0000-000000000000')) FROM hailpath.dispatch_offers FINAL)
+      + (SELECT countIf(event_id = toUUID('00000000-0000-0000-0000-000000000000')) FROM hailpath.trip_facts FINAL)
+      + (SELECT countIf(event_id = toUUID('00000000-0000-0000-0000-000000000000')) FROM hailpath.hotspot_history FINAL)
+      + (SELECT countIf(event_id = toUUID('00000000-0000-0000-0000-000000000000')) FROM hailpath.segment_traffic_history FINAL) AS n
 ),
 -- A trip's clock must run forwards. Int32 on purpose, so a state-machine
 -- bug shows as a negative number instead of wrapping into a huge positive.
@@ -75,14 +77,14 @@ impossible_reason AS (
 two_accepted AS (
     SELECT countIf(accepted > 1) AS n
     FROM (SELECT trip_id, countIf(status = 'accepted') AS accepted
-          FROM hailpath.dispatch_offers GROUP BY trip_id)
+          FROM hailpath.dispatch_offers FINAL GROUP BY trip_id)
 ),
 -- An offer chain is 1, 2, 3 ... with nothing missing. A gap means dispatch
 -- lost track of its own search.
 chain_gaps AS (
     SELECT countIf(offers != top_sequence OR top_sequence = 0) AS n
     FROM (SELECT trip_id, count() AS offers, max(sequence) AS top_sequence
-          FROM hailpath.dispatch_offers GROUP BY trip_id)
+          FROM hailpath.dispatch_offers FINAL GROUP BY trip_id)
 ),
 -- A trip nobody took cannot have an acceptance on record.
 accepted_but_unmatched AS (
@@ -90,14 +92,14 @@ accepted_but_unmatched AS (
         SELECT trip_id FROM hailpath.trip_facts FINAL WHERE final_status = 'no_driver_found'
     ) AS t
     INNER JOIN (
-        SELECT trip_id FROM hailpath.dispatch_offers WHERE status = 'accepted'
+        SELECT trip_id FROM hailpath.dispatch_offers FINAL WHERE status = 'accepted'
     ) AS o USING trip_id
 ),
 -- A party of five cannot travel in a four-seat car. economy and premium
 -- seat four; only xl seats six.
 party_over_seats AS (
     SELECT countIf(passenger_count > 4 AND requested_vehicle_type != 'xl') AS n
-    FROM hailpath.trip_events
+    FROM hailpath.trip_events FINAL
 ),
 -- Money exists exactly when the trip was completed, and never otherwise.
 -- A fare on a cancelled trip is revenue that was never earned.
@@ -143,7 +145,8 @@ facts_missing AS (
       AND trip_id NOT IN (SELECT trip_id FROM hailpath.trip_facts)
 ),
 -- An offer for a trip the warehouse has never heard of - but only once
--- the trip has had time to appear.
+-- the trip has had time to appear. Terminal facts cover offers that
+-- outlive the 30-day lifecycle history.
 --
 -- Without the window this is not a structural bar at all, it is a
 -- stopwatch. Dispatch writes the offer FIRST and the trip's first
@@ -157,9 +160,13 @@ facts_missing AS (
 -- twenty-second deadline each, and the sink batches every five seconds.
 -- Past that, an offer with no trip is a real orphan.
 orphan_offers AS (
-    SELECT uniqExact(trip_id) AS n FROM hailpath.dispatch_offers
+    SELECT uniqExact(trip_id) AS n FROM hailpath.dispatch_offers FINAL
     WHERE offered_at < now() - INTERVAL 5 MINUTE
-      AND trip_id NOT IN (SELECT trip_id FROM hailpath.trip_events)
+      AND trip_id NOT IN (
+          SELECT trip_id FROM hailpath.trip_events
+          UNION ALL
+          SELECT trip_id FROM hailpath.trip_facts
+      )
 )
 -- measured is Int64 throughout: countIf answers UInt64 while the two
 -- subtractions answer Int64, and a UNION has to settle on one. Signed

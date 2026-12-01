@@ -199,7 +199,7 @@ for reading rather than for passing.
 | # | Bar | Pass | Fail |
 | --- | --- | --- | --- |
 | Q0 | There is data to judge | None of `trip_events`, `dispatch_offers`, `driver_positions`, `trip_facts` is empty | All four empty. A count of violations is 0 on an empty warehouse, and that is not a pass |
-| Q1 | Every event id is unique | `count() = uniqExact(event_id)` on all five event tables | Any duplicate. ClickHouse does not deduplicate, so every aggregate below is void |
+| Q1 | Every event id is unique | `count() = uniqExact(event_id)` after `FINAL` on all five event tables | A duplicate event ID survives storage-key deduplication |
 | Q2 | No blank event id | Zero all-zero UUIDs | Any. A row the sink cannot dedupe on |
 | Q3 | No negative milestone lag | Zero negative `match_s`, `accept_s`, `arrive_s`, `wait_s`, `ride_s`, or `total_s` | Any. A trip whose clock runs backwards |
 | Q4 | Arrival follows acceptance | Zero trips arrived-without-accepted, or started-without-arrived | Any |
@@ -212,7 +212,7 @@ for reading rather than for passing.
 | Q11 | No completion without fare | Zero completed trips missing `fare_final` | Any |
 | Q12 | Payout never exceeds fare | Zero trips where `driver_payout > fare_final` | Any |
 | Q13 | Every ended trip has a fact | `uniqExact(trip_id)` over terminal events equals `trip_facts` rows | Any gap. The materialized view is not firing |
-| Q14 | No offer for an unknown trip | Zero `dispatch_offers` trip ids absent from `trip_events` | Any |
+| Q14 | No offer for an unknown trip | After the settle window, every `dispatch_offers` trip ID appears in `trip_events` or retained `trip_facts` | Any orphan |
 
 ### 7.2 Capacity (version 1: `make capacity`)
 
