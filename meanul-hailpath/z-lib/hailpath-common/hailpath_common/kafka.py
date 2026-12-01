@@ -119,12 +119,10 @@ class AvroTopicProducer:
                 "queue.buffering.max.messages": 200000,
             }
         )
-        self._pending_errors: list[str] = []
 
     def _on_delivery(self, err: KafkaError | None, message: Message) -> None:
         """Called once per message, after the brokers answered."""
         if err is not None:
-            self._pending_errors.append(str(err))
             log.error(
                 "message not delivered",
                 extra={"topic": self.topic, "error": str(err)},
@@ -142,18 +140,36 @@ class AvroTopicProducer:
         argument rather than a field the caller puts in `value` because it
         is the one piece of the envelope only the caller knows.
         """
+        self._enqueue(key, value, correlation_id, self._on_delivery)
+        # Delivery callbacks are dispatched by poll or flush.
+        self._producer.poll(0)
+
+    def _enqueue(
+        self, key: str | int, value: dict, correlation_id: str | int | None,
+        on_delivery: Callable[[KafkaError | None, Message], None],
+    ) -> None:
         context = SerializationContext(self.topic, MessageField.VALUE)
         self._producer.produce(
             topic=self.topic,
             key=self._key_serializer(str(key)),
             value=self._serializer(self._stamped(value, correlation_id), context),
-            on_delivery=self._on_delivery,
+            on_delivery=on_delivery,
         )
-        # Give the background thread a chance to run its callbacks. Without
-        # this the delivery reports only arrive at flush time.
-        self._producer.poll(0)
 
-    def _stamped(self, value: dict, correlation_id: str | None) -> dict:
+    def send_confirmed(
+        self, key: str | int, value: dict, correlation_id: str | int | None = None,
+        timeout_seconds: float = 2.0,
+    ) -> None:
+        """Return only after the broker acknowledges this particular event."""
+        results: list[KafkaError | None] = []
+        self._enqueue(key, value, correlation_id, lambda error, _msg: results.append(error))
+        self._producer.flush(timeout_seconds)
+        if not results:
+            raise TimeoutError(f"no Kafka acknowledgement for {self.topic}")
+        if results[0] is not None:
+            raise KafkaException(results[0])
+
+    def _stamped(self, value: dict, correlation_id: str | int | None) -> dict:
         """The caller's payload with the envelope filled in around it.
 
         A fresh event_id per call, which is the whole point: it is what lets
