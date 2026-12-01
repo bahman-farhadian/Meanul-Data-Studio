@@ -146,7 +146,7 @@ interpret a message, is a fail.
 | B2 | Topic inventory | Declared topics live in one TSV (or equivalent) the create-topics one-shot reads. `cdc.*` are **not** in that list — Debezium creates them | Hand-created `cdc.*` in the TSV; a producer topic with no `.avsc` | `topics.tsv`; CDC connector |
 | B3 | Durability | Declared topics replication factor 1. The one replica is in sync. Write quorum `min.insync.replicas=1` | A declared topic missing, or its replica not in sync, while the broker is up | Version `verify-kafka`; create-topics script |
 | B4 | Entity keys | The TSV `key` column is the entity id. All messages about one entity keep order on one partition | Unkeyed high-volume stream; key that is not the entity | `topics.tsv` |
-| B5 | CDC | Connector and task `RUNNING`. Replication slot active, `wal_status` `reserved`. One compact `cdc.<table>` topic per included table | Slot missing or inactive (PostgreSQL keeps WAL forever). Connector RUNNING with task FAILED | Version `verify-cdc` |
+| B5 | CDC | Connector and task `RUNNING`. Replication slot active, `wal_status` `reserved`. One compact `cdc.<table>` topic per included table. New committed trip reaches Redis | Unusable slot, failed task, missing topic, or stalled cache | Version `verify-cdc` |
 | B6 | No OLTP reads on the consume path | Consumers of broker events look up enrichment in Redis. They do not `SELECT` OLTP for joins | Sink or coordinator querying Postgres per event | Sink / coordinator source |
 | B7 | Cache before announce | If a consumer of an event needs cache state the producer owns, that write happens **before** the produce | Event arrives, cache key empty, generator skips the real path | Coordinator source order; live simulation bars |
 | B8 | `cdc.*` vs declared | `cdc.*` carry OLTP row images for the cache. Declared topics carry domain events for coordinators and the warehouse. A generator does not publish a domain event by writing OLTP and hoping CDC fans it out to the warehouse | Warehouse fed only from CDC row images for a high-frequency stream | Connector `table.include.list`; warehouse-sink subscriptions |
@@ -303,7 +303,7 @@ This profile binds §§3–8 to shipped files and Makefile targets in
 | S15 | `make verify-ch` (one server, MergeTree engines) |
 | B1, B2, B4 | `c-infra-kafka/topics/topics.tsv` + `c-infra-kafka/schemas/*.avsc` |
 | B3 | `make verify-kafka`; `create-topics.sh` `--replication-factor 1` `min.insync.replicas=1` |
-| B5 | `make verify-cdc` (connector `nus-pg`, slot `hailpath_debezium`, plugin `pgoutput`, `wal_status` `reserved`) |
+| B5 | `make verify-cdc` (connector `hailpath-pg`, slot `hailpath_debezium`, plugin `pgoutput`, `wal_status` `reserved`) |
 | B7, M3 | Dispatch commits its transition and outbox row together. The publisher restores the Redis projection before calling `send_confirmed` to announce the event. |
 | C3 | `hailpath_common/redis_client.py` DB 0–4 |
 | C5 | `wait_for_bootstrap` in every generator/coordinator/sink/archiver; **absent** from `i-service-cache-updater` |
@@ -377,14 +377,16 @@ field, so this cannot be got wrong quietly.
 
 #### `d-infra-debezium`
 
-Connector `nus-pg`, slot `hailpath_debezium`, plugin `pgoutput`.
+Connector `hailpath-pg`, slot `hailpath_debezium`, plugin `pgoutput`.
 
 | Bar | Pass | Fail | Instrument |
 | --- | --- | --- | --- |
 | Connector | `"state":"RUNNING"` on connector **and** task | Connector RUNNING with task FAILED | `make verify-cdc` |
 | Slot | `hailpath_debezium` active `t`, `wal_status` `reserved` | Slot missing or inactive (WAL retains forever) | `make verify-cdc` |
 | Geometry | `hailpath.trips.route` is in `column.exclude.list` | Geometry on a CDC topic (Debezium `DataException`) | `d-infra-debezium/connectors/hailpath-pg.json` |
-| Topics | `cdc.drivers`, `cdc.passengers`, `cdc.trips`, `cdc.city_zones`, `cdc.vehicles`, `cdc.trip_ratings`, `cdc.driver_sessions` | `no cdc.* topics yet` after `make up` has finished `cdc-register` | `make verify-cdc` |
+| Topics | Compacted `cdc.drivers`, `cdc.passengers`, `cdc.trips`, `cdc.city_zones`, and `cdc.vehicles` | Any included topic missing or lacking compact cleanup | `make verify-cdc` |
+| Cache delivery | A new PostgreSQL trip reaches the matching Redis key at the observed version or newer | New trip absent or stale past the observation deadline | `make verify-cdc` |
+| WAL during outage | Record retained and unconfirmed bytes before and during a stall, then confirm backlog drains after recovery | A retention cap chosen without WAL growth and recovery evidence | `make cdc-wal`; recovery steps in the Debezium README |
 
 The slot this section scores is `hailpath_debezium`. Debezium opens it on the same Postgres that takes writes.
 

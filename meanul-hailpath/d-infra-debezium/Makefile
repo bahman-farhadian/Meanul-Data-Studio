@@ -19,15 +19,14 @@ cdc-register: pg-allow-cdc
 	$(call say,Debezium connector)
 	@$(COMPOSE) run --rm connector-register
 
+CDC_CACHE_TIMEOUT ?= 90
+CDC_VERIFY_DB = $(call getenv,CDC_PG_DATABASE,$(call getenv,PG_DATABASE,hailpath))
+
 .PHONY: verify-cdc
 verify-cdc:
-	$(call say,Debezium)
-	@$(COMPOSE) exec -T hailpath-debezium curl -sS http://localhost:8083/connectors/hailpath-pg/status 2>/dev/null || true
-	@echo
-	@$(COMPOSE) exec -T hailpath-kafka /opt/kafka/bin/kafka-topics.sh \
-		--bootstrap-server hailpath-kafka:9092 --command-config /etc/kafka/secrets/client.properties --list 2>/dev/null | grep '^cdc\.' || printf "  no cdc.* topics yet\n"
-	@echo
-	@$(COMPOSE) exec -T hailpath-postgres psql "host=hailpath-postgres port=5432 user=postgres password=$(call getenv,PG_SUPERUSER_PASSWORD) dbname=$(call getenv,PG_DATABASE,hailpath)" -c \
-		"SELECT slot_name, plugin, active, wal_status FROM pg_replication_slots;" 2>/dev/null || true
-	@printf "\n  The connector should be RUNNING and the slot active with wal_status 'reserved'.\n"
-	@printf "  A slot that exists but is inactive makes PostgreSQL keep WAL for ever.\n"
+	$(call say,Debezium and Redis CDC)
+	@python3 d-infra-debezium/verify-cdc.py --database "$(CDC_VERIFY_DB)" --cache-timeout "$(CDC_CACHE_TIMEOUT)"
+
+.PHONY: cdc-wal
+cdc-wal:
+	@python3 d-infra-debezium/verify-cdc.py --database "$(CDC_VERIFY_DB)" --wal-only
