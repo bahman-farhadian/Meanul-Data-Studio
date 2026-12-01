@@ -18,6 +18,7 @@ erDiagram
     od_pair_calibration
     dispatch_offers
     live_trip_sequences
+    trip_request_outbox
     passengers ||--|{ trips : rider_id
     drivers ||--o{ trips : driver_id
     drivers ||--|{ vehicles : driver_id
@@ -28,4 +29,5 @@ erDiagram
     city_zones ||--|{ od_pair_calibration : dropoff_zone_id
     trips ||--|{ dispatch_offers : trip_id
     drivers ||--|{ dispatch_offers : driver_id
+    trips ||--o{ trip_request_outbox : trip_id
 ```

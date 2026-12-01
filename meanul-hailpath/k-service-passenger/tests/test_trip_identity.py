@@ -31,7 +31,7 @@ def test_request_batch_uses_the_range_reserved_by_postgres(monkeypatch):
     cursor.fetchone.return_value = (LIVE_TRIP_SEQ_START + 22,)
     monkeypatch.setattr(passenger.postgres, "write_connection", lambda: connection)
     requested_at = datetime(2026, 12, 2, tzinfo=timezone.utc)
-    trips = [{"rider_id": 1}, {"rider_id": 2}]
+    trips = [{"rider_id": rider, "requested_at": requested_at} for rider in (1, 2)]
 
     passenger.store_requests(requested_at, trips)
 
@@ -44,7 +44,8 @@ def test_request_batch_uses_the_range_reserved_by_postgres(monkeypatch):
         new_trip_id(requested_at, LIVE_TRIP_SEQ_START + 21),
         new_trip_id(requested_at, LIVE_TRIP_SEQ_START + 22),
     ]
-    cursor.executemany.assert_called_once_with(passenger.INSERT_TRIP, trips)
+    assert cursor.executemany.call_args_list[0].args == (passenger.INSERT_TRIP, trips)
+    assert cursor.executemany.call_args_list[1].args[0] == passenger.outbox.INSERT_REQUEST
 
 
 def test_duplicate_trip_does_not_return_a_publishable_batch(monkeypatch):
@@ -57,4 +58,5 @@ def test_duplicate_trip_does_not_return_a_publishable_batch(monkeypatch):
     assert "ON CONFLICT" not in passenger.INSERT_TRIP
     with pytest.raises(UniqueViolation):
         passenger.store_requests(datetime(2026, 12, 2, tzinfo=timezone.utc), [{"rider_id": 1}])
+    assert cursor.executemany.call_count == 1
     assert connection.__exit__.call_args.args[0] is UniqueViolation

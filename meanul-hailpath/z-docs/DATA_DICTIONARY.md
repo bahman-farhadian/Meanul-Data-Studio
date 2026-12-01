@@ -183,6 +183,15 @@ services, Debezium, and the archiver.
 | `utc_day` | integer PRIMARY KEY |
 | `last_seq` | integer NOT NULL CHECK (last_seq BETWEEN 5000000 AND 9999999) |
 
+### `trip_request_outbox`
+
+| Column | Type |
+| --- | --- |
+| `trip_id` | bigint PRIMARY KEY REFERENCES trips(trip_id) |
+| `event_id` | uuid NOT NULL UNIQUE DEFAULT gen_random_uuid() |
+| `payload` | jsonb NOT NULL |
+| `created_at` | timestamptz NOT NULL DEFAULT now() |
+
 ## Kafka topics
 
 Produced by the named service. Consumed by ksqlDB and

@@ -40,9 +40,12 @@ log = get_logger(__name__)
 # transaction would hold a lock and generate a WAL burst neither the
 # WAL reader nor a live simulation should have to absorb in one go.
 PRUNE_BATCH_SQL = """
-    SELECT trip_id FROM trips
-     WHERE ended_at IS NOT NULL
-       AND ended_at < now() - %(retention)s::interval
+    SELECT t.trip_id FROM trips t
+     WHERE t.ended_at IS NOT NULL
+       AND t.ended_at < now() - %(retention)s::interval
+       AND NOT EXISTS (
+           SELECT 1 FROM trip_request_outbox pending WHERE pending.trip_id = t.trip_id
+       )
      LIMIT %(batch_size)s
 """
 

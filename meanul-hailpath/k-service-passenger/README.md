@@ -19,10 +19,10 @@ Each new request becomes:
   request exists;
 - a **message** on `trip_requests` — how `dispatch-service` hears about it.
 
-One is state, the other is news. The row is written first: if the process
-died between the two, dispatch would never hear about a trip that exists,
-which shows up as a stuck `requested` row and can be found. The other order
-would announce a trip that was never recorded, which cannot.
+The trip row and `trip_request_outbox` entry commit together. Passenger
+drains pending rows even when no new requests arrive and acknowledges each
+row in PostgreSQL only after Kafka confirms delivery. If it restarts
+between those acknowledgements, the retry uses the same event ID.
 
 ## Demand has a shape
 

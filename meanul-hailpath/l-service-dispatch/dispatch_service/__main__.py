@@ -227,20 +227,18 @@ def announce_offers(producer: AvroTopicProducer, trip_id: int, zone_id: int,
 
 
 def accept_already_stored(trip_id: int) -> bool:
-    """True when this trip already has the one accepted offer the index allows.
-
-    Read on the write connection, the same place this process inserts
-    offers, so the check sees the accepted row the unique index enforces.
-    """
+    """Detect a committed outcome or an already recorded acceptance."""
     with postgres.write_connection() as conn:
         row = postgres.fetch_one(
             conn,
             """
-            SELECT 1 AS ok
-              FROM dispatch_offers
-             WHERE trip_id = %(trip_id)s
-               AND status = 'accepted'
-             LIMIT 1
+            SELECT 1 AS ok WHERE EXISTS (
+                SELECT 1 FROM trips
+                WHERE trip_id = %(trip_id)s AND status <> 'requested'
+            ) OR EXISTS (
+                SELECT 1 FROM dispatch_offers
+                WHERE trip_id = %(trip_id)s AND status = 'accepted'
+            )
             """,
             {"trip_id": trip_id},
         )
@@ -561,7 +559,7 @@ def assign(request: dict, redis_driver, redis_demand, redis_trip, producer: Avro
     trip_id = request["trip_id"]
     if accept_already_stored(trip_id):
         log.info(
-            "request already accepted; not publishing again",
+            "request already handled; not publishing again",
             extra={"trip_id": trip_id},
         )
         return ALREADY_HANDLED

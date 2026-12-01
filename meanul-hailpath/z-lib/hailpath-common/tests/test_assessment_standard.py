@@ -788,7 +788,7 @@ def test_store_live_state_before_announce_is_required():
 
 
 def test_archiver_prunes_every_child_of_trips():
-    """A table referencing trips must be pruned before trips itself.
+    """A child is pruned with the trip or prevents pruning while it exists.
 
     None of these foreign keys cascade, on purpose: a cascade makes it
     possible to delete a trip's whole history by accident. The cost of that
@@ -810,6 +810,10 @@ def test_archiver_prunes_every_child_of_trips():
     archiver = (
         HAILPATH / "o-service-archiver" / "archiver_service" / "__main__.py"
     ).read_text()
+    if "trip_request_outbox" in children:
+        assert "NOT EXISTS (" in archiver
+        assert "FROM trip_request_outbox pending WHERE pending.trip_id = t.trip_id" in archiver
+        children.remove("trip_request_outbox")
     missing = sorted(t for t in children if f"DELETE FROM {t} " not in archiver)
     assert missing == [], (
         f"these reference trips(trip_id) but the archiver never deletes them: {missing}"

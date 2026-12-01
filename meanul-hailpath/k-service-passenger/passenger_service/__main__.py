@@ -6,11 +6,8 @@ Every tick the service does three things:
   2. read trip news, so it knows which of its riders are travelling;
   3. send a position report for each rider who is on a trip.
 
-Why a trip request is written to PostgreSQL *and* sent to Kafka: the
-database is the record that the request exists, and the message is how
-dispatch-service hears about it. One is state, the other is news. Sending
-only the message would mean a lost message is a lost trip; writing only the
-row would mean dispatch has to poll the database.
+PostgreSQL commits the request and its outbox entry together. Dispatch
+receives the entry through Kafka, including requests queued before a restart.
 """
 
 import json
@@ -18,6 +15,8 @@ import random
 import sys
 import time
 from datetime import datetime
+
+from confluent_kafka import KafkaException
 
 from hailpath_common import config, demand_calibration, postgres, redis_client, routing
 from hailpath_common.citygrid import CityGrid
@@ -27,6 +26,7 @@ from hailpath_common.kafka import AvroTopicConsumer, AvroTopicProducer
 from hailpath_common.lifecycle import Shutdown, wait_for, wait_for_bootstrap
 from hailpath_common.logging import get_logger, setup_logging
 
+from passenger_service import outbox
 from passenger_service.demand import requests_this_tick
 
 log = get_logger(__name__)
@@ -82,8 +82,9 @@ def store_requests(requested_at: datetime, trips: list[dict]) -> None:
             for seq, trip in enumerate(trips, start=last_seq - count + 1):
                 trip["trip_id"] = new_trip_id(requested_at, seq)
             # A conflicting insert aborts the transaction, including the
-            # reservation. No request in that batch reaches Kafka.
+            # reservation and the outbox entries.
             cur.executemany(INSERT_TRIP, trips)
+            outbox.enqueue_requests(cur, trips)
 
 
 # How big the party is. Most rides are one person; five and six are rare
@@ -248,32 +249,16 @@ def main() -> int:
                 )
 
             if new_trips:
-                # The row first, then the message. If the process died in
-                # between, dispatch would never hear about a trip that
-                # exists - which shows up as a stuck 'requested' row and is
-                # findable. The other order would announce a trip that was
-                # never recorded, which is not.
                 store_requests(now, new_trips)
+                requested += len(new_trips)
 
-                for trip in new_trips:
-                    request_producer.send(
-                        key=trip["trip_id"],
-                        value={
-                            "trip_id": trip["trip_id"],
-                            "rider_id": trip["rider_id"],
-                            "pickup_lat": trip["pickup_lat"],
-                            "pickup_lon": trip["pickup_lon"],
-                            "dropoff_lat": trip["dropoff_lat"],
-                            "dropoff_lon": trip["dropoff_lon"],
-                            "pickup_zone_id": trip["pickup_zone_id"],
-                            "dropoff_zone_id": trip["dropoff_zone_id"],
-                            "passenger_count": trip["passenger_count"],
-                            "requested_vehicle_type": trip["requested_vehicle_type"],
-                            "requested_at": event_time,
-                        },
-                        correlation_id=trip["trip_id"],
-                    )
-                    requested += 1
+            try:
+                # Drain committed work even during a tick with no new demand.
+                for _ in range(max(64, len(new_trips))):
+                    if shutdown.requested or not outbox.publish_one(request_producer):
+                        break
+            except (KafkaException, BufferError, TimeoutError):
+                log.warning("request outbox delivery deferred", exc_info=True)
 
             # --- 2. trip news ------------------------------------------
             handled = 0

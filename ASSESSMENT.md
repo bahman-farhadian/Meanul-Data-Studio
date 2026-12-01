@@ -453,6 +453,7 @@ Riders. Independent of driver-service. Requests on `trip_requests`.
 | --- | --- | --- | --- |
 | Cache wait | Process waits for `passenger:*` then produces | Group missing forever while db 2 is filled | `make lag` group `passenger-service`; `make verify-data` db 2 |
 | Demand | `trip_requests` LOG-END-OFFSET increases at about `TRIP_REQUESTS_PER_MINUTE` | Topic stays 0 after passenger-service is running | `make lag` group `dispatch-service` on `trip_requests` |
+| Request delivery | Trip and outbox row commit together. A lost acknowledgement leaves the outbox row pending and retry sends the same event ID. | Committed request disappears before publication or retry creates a second logical request | `k-service-passenger/tests/test_outbox.py`; restart/replay gate in `meanul-hailpath/TODO.md` |
 
 #### `l-service-dispatch`
 
