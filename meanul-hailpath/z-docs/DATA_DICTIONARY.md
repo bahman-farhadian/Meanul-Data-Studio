@@ -176,6 +176,13 @@ services, Debezium, and the archiver.
 | `eta_seconds` | integer |
 | `distance_to_pickup_m` | integer |
 
+### `live_trip_sequences`
+
+| Column | Type |
+| --- | --- |
+| `utc_day` | integer PRIMARY KEY |
+| `last_seq` | integer NOT NULL CHECK (last_seq BETWEEN 5000000 AND 9999999) |
+
 ## Kafka topics
 
 Produced by the named service. Consumed by ksqlDB and

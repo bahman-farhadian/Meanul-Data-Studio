@@ -63,11 +63,6 @@ def trip_key(trip_id: int | str) -> str:
     return f"trip:{int(trip_id)}"
 
 
-def trip_seq_key(day: str) -> str:
-    """Redis INCR for live trip ids on one UTC calendar day. DB_SYSTEM."""
-    return f"trip:seq:{day}"
-
-
 def zone_key(zone_id: int | str) -> str:
     """One city zone. Written by cache-updater, read by anything that needs
     the name or the middle of a zone without asking PostgreSQL."""

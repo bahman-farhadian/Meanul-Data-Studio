@@ -17,11 +17,12 @@ import json
 import random
 import sys
 import time
+from datetime import datetime
 
 from hailpath_common import config, demand_calibration, postgres, redis_client, routing
 from hailpath_common.citygrid import CityGrid
 from hailpath_common.geo import in_sim_tz, to_millis, utc_now
-from hailpath_common.ids import new_trip_id
+from hailpath_common.ids import LIVE_TRIP_SEQ_START, new_trip_id, trip_utc_day
 from hailpath_common.kafka import AvroTopicConsumer, AvroTopicProducer
 from hailpath_common.lifecycle import Shutdown, wait_for, wait_for_bootstrap
 from hailpath_common.logging import get_logger, setup_logging
@@ -41,6 +42,14 @@ FINISHED = {
     "completed", "cancelled_by_passenger", "cancelled_by_driver", "no_driver_found"
 }
 
+RESERVE_TRIP_IDS = """
+    INSERT INTO live_trip_sequences (utc_day, last_seq)
+    VALUES (%(utc_day)s, %(initial_last_seq)s)
+    ON CONFLICT (utc_day) DO UPDATE
+    SET last_seq = live_trip_sequences.last_seq + %(count)s
+    RETURNING last_seq
+"""
+
 INSERT_TRIP = """
     INSERT INTO trips (
         trip_id, rider_id, status,
@@ -54,8 +63,28 @@ INSERT_TRIP = """
         %(pickup_zone_id)s, %(dropoff_zone_id)s,
         %(requested_vehicle_type)s, %(passenger_count)s, %(requested_at)s
     )
-    ON CONFLICT (trip_id) DO NOTHING
 """
+
+
+def store_requests(requested_at: datetime, trips: list[dict]) -> None:
+    """Reserve a range and commit the entire batch before it can be published."""
+    count = len(trips)
+    if not count:
+        return
+    with postgres.write_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(RESERVE_TRIP_IDS, {
+                "utc_day": trip_utc_day(requested_at),
+                "initial_last_seq": LIVE_TRIP_SEQ_START + count - 1,
+                "count": count,
+            })
+            last_seq, = cur.fetchone()
+            for seq, trip in enumerate(trips, start=last_seq - count + 1):
+                trip["trip_id"] = new_trip_id(requested_at, seq)
+            # A conflicting insert aborts the transaction, including the
+            # reservation. No request in that batch reaches Kafka.
+            cur.executemany(INSERT_TRIP, trips)
+
 
 # How big the party is. Most rides are one person; five and six are rare
 # and they matter, because those are the parties that do not fit in a
@@ -203,15 +232,10 @@ def main() -> int:
                 dropoff_zone = rng.choices(zone_ids, weights=dropoff_weights, k=1)[0]
                 pickup_lat, pickup_lon = routing.pooled_road_point_in_zone(grid, pickup_zone, rng)
                 dropoff_lat, dropoff_lon = routing.pooled_road_point_in_zone(grid, dropoff_zone, rng)
-                seq = int(redis_system.incr(
-                    redis_client.trip_seq_key(now.strftime("%Y%m%d"))
-                ))
-                trip_id = new_trip_id(now, seq)
                 passenger_count, vehicle_type = party_and_tier(rng)
 
                 new_trips.append(
                     {
-                        "trip_id": trip_id,
                         "rider_id": rider_id,
                         "pickup_lat": pickup_lat, "pickup_lon": pickup_lon,
                         "dropoff_lat": dropoff_lat, "dropoff_lon": dropoff_lon,
@@ -229,10 +253,7 @@ def main() -> int:
                 # exists - which shows up as a stuck 'requested' row and is
                 # findable. The other order would announce a trip that was
                 # never recorded, which is not.
-                with postgres.write_connection() as conn:
-                    with conn.cursor() as cur:
-                        cur.executemany(INSERT_TRIP, new_trips)
-                    conn.commit()
+                store_requests(now, new_trips)
 
                 for trip in new_trips:
                     request_producer.send(

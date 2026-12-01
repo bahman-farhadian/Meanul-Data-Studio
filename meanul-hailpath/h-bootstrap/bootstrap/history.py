@@ -45,7 +45,7 @@ import psycopg
 
 from hailpath_common import demand_calibration, postgres, redis_client, routing
 from hailpath_common.geo import day_period, distance_km, in_sim_tz, points_along_linestring
-from hailpath_common.ids import new_trip_id
+from hailpath_common.ids import SEED_TRIP_DAY_CAPACITY, seed_trip_id
 from hailpath_common.logging import get_logger
 from hailpath_common.money import money, money_or_none
 from hailpath_common.offers import run_chain
@@ -193,6 +193,8 @@ def _map_available() -> bool:
 
 def generate(settings: Settings, seed_value: int = 20250824) -> GeneratedWeek:
     """Invent the whole week and return it, ready to be written."""
+    if not 0 <= settings.trips_per_day <= SEED_TRIP_DAY_CAPACITY:
+        raise ValueError(f"HISTORY_TRIPS_PER_DAY must be between 0 and {SEED_TRIP_DAY_CAPACITY}")
     # A second, separate rng from the ones the process pool workers use
     # below: this one is only for what still happens sequentially in this
     # process after routing (see _finish_trip/_hotspot_history) - a much
@@ -424,7 +426,7 @@ def _next_spec(
     pickup_lat, pickup_lon = zones.pooled_road_point_in_zone(pickup_zone, rng)
     dropoff_lat, dropoff_lon = zones.pooled_road_point_in_zone(dropoff_zone, rng)
 
-    trip_id = new_trip_id(requested_at, seq)
+    trip_id = seed_trip_id(requested_at, seq)
     passenger_count = rng.choices(PARTY_SIZES, PARTY_WEIGHTS)[0]
     allowed = [tier for tier in redis_client.VEHICLE_TYPES
                if TIER_SEATS[tier] >= passenger_count]

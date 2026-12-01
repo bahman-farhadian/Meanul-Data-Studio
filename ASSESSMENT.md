@@ -510,7 +510,7 @@ Assessment SQL, `profile.sql`.
 
 | Bar | Pass | Fail | Instrument |
 | --- | --- | --- | --- |
-| IDs | integer driver/passenger (`UInt32`) and trip (`UInt64` day×10M+seq) | String `drv-` / `trp-` stored as the join key | `z-lib/hailpath-common/hailpath_common/ids.py`; `make verify-walk` |
+| IDs | Integer driver/passenger (`UInt32`) and trip (`UInt64`, UTC day × 10M + sequence). Seed and live trips use disjoint ranges. PostgreSQL reserves live IDs in the request transaction. | String join keys, ID reuse after Redis resets, or a request event for an uncommitted trip | `z-lib/hailpath-common/hailpath_common/ids.py`; migration 017; `make verify-walk` |
 | Chord | `is_chord_path(..., min_km=0.2)` is true iff the path has exactly two points ≥ 0.2 km apart | Treating a short two-vertex LION block as a chord | `make verify-walk` |
 | Route geometry | `ROUTE_GEOMETRY_SQL` orients edges (`ST_Reverse` when traversed target→source) then `ST_MakeLine` in visit order | `ST_LineMerge(ST_Collect)` without path order | `z-lib/hailpath-common/hailpath_common/routing.py`; live `make verify-positions` |
 

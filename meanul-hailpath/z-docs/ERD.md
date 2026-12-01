@@ -17,6 +17,7 @@ erDiagram
     zone_demand_calibration
     od_pair_calibration
     dispatch_offers
+    live_trip_sequences
     passengers ||--|{ trips : rider_id
     drivers ||--o{ trips : driver_id
     drivers ||--|{ vehicles : driver_id
