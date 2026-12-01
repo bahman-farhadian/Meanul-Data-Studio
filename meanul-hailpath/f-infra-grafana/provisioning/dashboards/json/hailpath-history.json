@@ -290,7 +290,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Fleet-wide share of online time spent on a trip. Summed first and divided once, because the source is a SummingMergeTree and a row is a partial sum. h-bootstrap writes driver positions only along trip paths and only as on_trip, so the history has no idle telemetry and this reads 100% across the seeded window, then drops to the live figure. The cliff is the seam between seeded and live, not a collapse in efficiency.",
+      "description": "Fleet-wide share of online GPS ticks spent on a trip. Counts unique ticks per driver and status, then divides fleet totals. h-bootstrap writes driver positions only along trip paths and only as on_trip, so the history has no idle telemetry and this reads 100% across the seeded window, then drops to the live figure. The cliff is the seam between seeded and live, not a collapse in efficiency.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -306,7 +306,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT\n    hour AS time,\n    sum(busy_ticks) / sum(online_ticks) AS utilization\nFROM hailpath.driver_utilization_hourly\nWHERE $__timeFilter(hour)\nGROUP BY hour\nHAVING sum(online_ticks) > 0\nORDER BY time\n",
+          "rawSql": "SELECT\n    hour AS time,\n    sumIf(ticks, status = 'on_trip') / sum(ticks) AS utilization\nFROM (\n    SELECT hour, driver_id, status, uniqExactMerge(tick_state) AS ticks\n    FROM hailpath.driver_utilization_hourly\n    WHERE $__timeFilter(hour)\n    GROUP BY hour, driver_id, status\n)\nGROUP BY hour\nORDER BY time\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }

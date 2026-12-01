@@ -399,8 +399,8 @@ not a table, and is not listed.
 | --- | --- |
 | `hour` | DateTime('UTC') |
 | `driver_id` | UInt32 |
-| `online_ticks` | UInt32 |
-| `busy_ticks` | UInt32 |
+| `status` | Enum8('offline' = 1, 'idle' = 2, 'en_route_pickup' = 3, 'on_trip' = 4) |
+| `tick_state` | AggregateFunction(uniqExact, DateTime64(3, 'UTC'), UInt64) |
 
 ### `hailpath.segment_traffic_history`
 

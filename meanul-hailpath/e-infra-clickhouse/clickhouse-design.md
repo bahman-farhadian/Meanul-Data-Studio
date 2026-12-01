@@ -19,6 +19,10 @@ replaced on a successful refresh. Trend panels use the 90-day TTL on
 the source facts. Existing volumes require an explicit view migration
 and preservation of totals from before the available source history.
 
+Driver utilization merges distinct GPS sample states per hour, driver
+and status before it sums fleet totals. The seven-day state TTL bounds
+history without lengthening the raw GPS table's two-day TTL.
+
 Container and server memory come from `.env` (`CH_MEM`,
 `CH_MAX_SERVER_MEMORY`, `CH_MAX_QUERY_MEMORY`) so the cgroup and the
 server ceiling move together. Losing the process loses the warehouse

@@ -615,12 +615,14 @@ ORDER BY time
             """
 SELECT
     hour AS time,
-    sum(busy_ticks) / sum(online_ticks) AS utilization
-FROM hailpath.driver_utilization_hourly
-WHERE driver_id = '${driver_id}'
-  AND $__timeFilter(hour)
+    sumIf(ticks, status = 'on_trip') / sum(ticks) AS utilization
+FROM (
+    SELECT hour, driver_id, status, uniqExactMerge(tick_state) AS ticks
+    FROM hailpath.driver_utilization_hourly
+    WHERE driver_id = '${driver_id}' AND $__timeFilter(hour)
+    GROUP BY hour, driver_id, status
+)
 GROUP BY hour
-HAVING sum(online_ticks) > 0
 ORDER BY time
 """,
             12, 24, 12, 8,
@@ -988,19 +990,22 @@ ORDER BY time
             """
 SELECT
     hour AS time,
-    sum(busy_ticks) / sum(online_ticks) AS utilization
-FROM hailpath.driver_utilization_hourly
-WHERE $__timeFilter(hour)
+    sumIf(ticks, status = 'on_trip') / sum(ticks) AS utilization
+FROM (
+    SELECT hour, driver_id, status, uniqExactMerge(tick_state) AS ticks
+    FROM hailpath.driver_utilization_hourly
+    WHERE $__timeFilter(hour)
+    GROUP BY hour, driver_id, status
+)
 GROUP BY hour
-HAVING sum(online_ticks) > 0
 ORDER BY time
 """,
             12, 16, 12, 8,
             timeseries=True,
             description=(
-                "Fleet-wide share of online time spent on a trip. Summed "
-                "first and divided once, because the source is a "
-                "SummingMergeTree and a row is a partial sum. "
+                "Fleet-wide share of online GPS ticks spent on a trip. "
+                "Counts unique ticks per driver and status, then divides "
+                "fleet totals. "
                 "h-bootstrap writes driver positions only along trip paths "
                 "and only as on_trip, so the history has no idle telemetry "
                 "and this reads 100% across the seeded window, then drops "
