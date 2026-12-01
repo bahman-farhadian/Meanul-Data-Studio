@@ -85,20 +85,17 @@ def _run(settings: settings_module.Settings) -> int:
     wait_for(lambda: redis.ping() is True, "Redis", attempts=60, delay_seconds=5)
     wait_for(clickhouse.ping, "ClickHouse", attempts=60, delay_seconds=5)
 
+    # Existing seed data does not imply that the current schema is installed.
+    migrate.apply_all(MIGRATIONS_DIR)
+    if os.environ.get("BOOTSTRAP_PHASE") == "schema":
+        log.info("schema phase done — graph-restore runs next")
+        return 0
+
     if redis.exists(BOOTSTRAP_DONE_KEY) and not settings.force_reseed:
         log.info(
             "the marker is already set, so this stack has been prepared before. "
             "Nothing to do. Set FORCE_RESEED=true to run the steps again."
         )
-        return 0
-
-    # --- 2. schema ------------------------------------------------------
-    migrate.apply_all(MIGRATIONS_DIR)
-
-    # BOOTSTRAP_PHASE=schema is the first half of `make bootstrap`. The
-    # pgRouting image then restores the graph; the seed phase continues.
-    if os.environ.get("BOOTSTRAP_PHASE") == "schema":
-        log.info("schema phase done — graph-restore runs next")
         return 0
 
     # --- 3. the street graph, restored from the precomputed dump ---------
