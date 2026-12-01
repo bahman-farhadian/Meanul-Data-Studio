@@ -363,13 +363,17 @@ def main() -> int:
         from_beginning=True,
     )
 
+    legacy_count = recovery.recover_legacy_active(redis_trip, grid, utc_now())
     active = recovery.load_active()
+    legacy_accepts = recovery.load_legacy_accepts()
     reserved_drivers = {trip.driver_id for trip in active.values()}
     for trip in active.values():
         available_key = redis_client.geo_available_drivers_key(trip.requested_vehicle_type)
         redis_driver.zrem(available_key, trip.driver_id)
         store_live_state(redis_trip, trip, utc_now(), active_ttl)
-    log.info("restored active trips", extra={"active": len(active)})
+    log.info("restored active trips", extra={
+        "active": len(active), "legacy": legacy_count, "pending_legacy_accepts": len(legacy_accepts),
+    })
     matched = 0
     unmatched = 0
     completed = 0
@@ -394,6 +398,30 @@ def main() -> int:
 
             now = utc_now()
             period = day_period(now)
+
+            # The old implementation could commit an accepted offer without
+            # assigning the trip. Reuse that driver once they finish any
+            # existing trip, without issuing or publishing another offer.
+            unresolved = []
+            for request in legacy_accepts:
+                driver_id = request["driver_id"]
+                if driver_id in reserved_drivers:
+                    unresolved.append(request)
+                    continue
+                candidate = (
+                    driver_id, request["driver_lon"], request["driver_lat"],
+                    request["eta_seconds"], request["distance_to_pickup_m"],
+                )
+                trip = assign(
+                    request, redis_driver, redis_demand, now, period, rng, grid,
+                    search_radius_km, base_fare, per_km, per_minute, max_offers,
+                    offer_speed_kmh, reserved_drivers, existing_accept=candidate,
+                )
+                if isinstance(trip, ActiveTrip):
+                    active[trip.trip_id] = trip
+                    reserved_drivers.add(trip.driver_id)
+                    matched += 1
+            legacy_accepts = unresolved
 
             # --- 1 and 2. new requests ---------------------------------
             taken = 0
@@ -542,7 +570,8 @@ def assign(request: dict, redis_driver, redis_demand,
            search_radius_km: float, base_fare: float, per_km: float,
            per_minute: float,
            max_offers: int, offer_speed_kmh: float,
-           reserved_drivers: set[int] | None = None) -> ActiveTrip | None | str:
+           reserved_drivers: set[int] | None = None,
+           *, existing_accept: tuple | None = None) -> ActiveTrip | None | str:
     """Give one request a driver, a route and a price.
 
     Returns None when the trip cannot be served, having already recorded and
@@ -550,7 +579,7 @@ def assign(request: dict, redis_driver, redis_demand,
     the number that says the fleet is too small at this hour.
     """
     trip_id = request["trip_id"]
-    if accept_already_stored(trip_id):
+    if existing_accept is None and accept_already_stored(trip_id):
         log.info(
             "request already handled; not publishing again",
             extra={"trip_id": trip_id},
@@ -563,9 +592,7 @@ def assign(request: dict, redis_driver, redis_demand,
     dropoff_lon = float(request["dropoff_lon"])
     zone_id = request.get("pickup_zone_id") or grid.zone_of(pickup_lat, pickup_lon)
     dropoff_zone_id = request.get("dropoff_zone_id") or grid.zone_of(dropoff_lat, dropoff_lon)
-    # Defaults to economy: passenger-service does not send this field yet
-    # (its own follow-up commit), and an old request already in flight
-    # during a rolling deploy should still be matchable.
+    # Older request records can omit the tier.
     vehicle_type = request.get("requested_vehicle_type") or "economy"
 
     # Surge is read before the offers go out, not after: it is one of the
@@ -573,7 +600,7 @@ def assign(request: dict, redis_driver, redis_demand,
     # number that was actually in force when they were asked.
     surge = pricing.surge_for(redis_demand, zone_id, period)
 
-    candidates = find_candidates(
+    candidates = [existing_accept] if existing_accept is not None else find_candidates(
         redis_driver, pickup_lat, pickup_lon, search_radius_km, vehicle_type,
         max_offers, offer_speed_kmh,
     )
@@ -596,6 +623,8 @@ def assign(request: dict, redis_driver, redis_demand,
     # offers are made for a trip that was never servable.
     computed = routing.route(pickup_lat, pickup_lon, dropoff_lat, dropoff_lon, period)
     if computed is None:
+        if existing_accept is not None:
+            raise RuntimeError(f"cannot recover trip {trip_id}: the accepted ride has no routable path")
         # The two points are not connected in the imported map. Treated the
         # same as having nobody to send: the rider cannot be served.
         log.warning("no route found", extra={"trip_id": trip_id})
@@ -604,10 +633,13 @@ def assign(request: dict, redis_driver, redis_demand,
 
     # The offer chain. Every driver asked is recorded, including the ones
     # who said no - those refusals ARE the acceptance rate.
-    winner, offers = run_chain(
-        [(driver_id, eta, metres) for driver_id, _, _, eta, metres in candidates],
-        surge, now, rng,
-    )
+    if existing_accept is not None:
+        winner, offers = existing_accept[0], []
+    else:
+        winner, offers = run_chain(
+            [(driver_id, eta, metres) for driver_id, _, _, eta, metres in candidates],
+            surge, now, rng,
+        )
     if winner is None:
         return _no_driver(request, trip_id, zone_id, offers, surge)
 

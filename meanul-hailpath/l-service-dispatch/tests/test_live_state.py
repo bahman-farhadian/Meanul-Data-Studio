@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -26,7 +27,7 @@ DISPATCH = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DISPATCH))
 
 from dispatch_service.__main__ import live_state_payload  # noqa: E402
-from dispatch_service.recovery import restore, snapshot  # noqa: E402
+from dispatch_service.recovery import legacy_trip, restore, snapshot  # noqa: E402
 from dispatch_service.trips import ActiveTrip  # noqa: E402
 
 NOW = datetime(2026, 9, 25, 12, 0, 0, tzinfo=UTC)
@@ -81,6 +82,24 @@ def test_dispatch_snapshot_restores_clock_distance_and_money():
     assert recovered.fare_estimate == Decimal("24.80")
     assert recovered.next_change_at == trip.next_change_at
     assert recovered.progress(NOW + timedelta(seconds=440)) == 0.5
+
+
+def test_legacy_recovery_preserves_the_original_trip_clock():
+    row = asdict(_trip(
+        status="in_progress", started_at=NOW - timedelta(seconds=40),
+        matched_at=NOW - timedelta(minutes=5),
+        route_wkt="LINESTRING(-73.98 40.75, -74.01 40.71)",
+    ))
+    for column in ("_trip_path", "next_change_at", "pickup_route_wkt", "pickup_route_km", "pickup_duration_s"):
+        row.pop(column)
+    row["updated_at"] = row["started_at"]
+
+    recovered = legacy_trip(row, None, None, NOW)
+
+    assert recovered.matched_at == row["matched_at"]
+    assert recovered.started_at == row["started_at"]
+    assert recovered.next_change_at == row["started_at"] + timedelta(seconds=880)
+    assert recovered.route_wkt == row["route_wkt"]
 
 
 def test_live_state_money_survives_as_a_number():

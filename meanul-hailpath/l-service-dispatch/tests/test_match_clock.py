@@ -1,13 +1,16 @@
 """matched_at is the clock after this trip's route, not the tick start."""
 
-from datetime import datetime, timedelta, timezone
 import random
+from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from dispatch_service import __main__ as dispatch
 from hailpath_common.offers import Offer
 
 
-def test_matched_at_is_after_the_route_and_not_before_the_request(monkeypatch):
+@pytest.mark.parametrize("retained_accept", [False, True])
+def test_matched_at_is_after_the_route_and_not_before_the_request(monkeypatch, retained_accept):
     tick = datetime(2026, 10, 5, 20, 51, 41, tzinfo=timezone.utc)
     requested = tick + timedelta(seconds=4)
     after_route = requested + timedelta(seconds=1)
@@ -41,7 +44,13 @@ def test_matched_at_is_after_the_route_and_not_before_the_request(monkeypatch):
         dispatch, "find_candidates",
         lambda *_a, **_k: [(1, -73.99, 40.75, 60, 400)],
     )
-    monkeypatch.setattr(dispatch, "run_chain", lambda *_a, **_k: (1, offers))
+    chains = []
+
+    def run_chain(*_a, **_k):
+        chains.append(True)
+        return 1, offers
+
+    monkeypatch.setattr(dispatch, "run_chain", run_chain)
     monkeypatch.setattr(dispatch, "accept_already_stored", lambda _trip_id: False)
     monkeypatch.setattr(dispatch, "write_offers", lambda *_a, **_k: None)
     monkeypatch.setattr(dispatch, "announce_offers", lambda *_a, **_k: None)
@@ -95,9 +104,12 @@ def test_matched_at_is_after_the_route_and_not_before_the_request(monkeypatch):
         },
         Redis(), None, tick, "evening", random.Random(1), None,
         2.0, 3.0, 1.0, 0.5, 5, 25.0,
+        existing_accept=(2, -73.99, 40.75, 60, 400) if retained_accept else None,
     )
 
     assert trip is not None
     assert trip.matched_at == after_route
     assert trip.matched_at >= trip.requested_at
     assert trip.matched_at > tick
+    assert trip.driver_id == (2 if retained_accept else 1)
+    assert len(chains) == (0 if retained_accept else 1)

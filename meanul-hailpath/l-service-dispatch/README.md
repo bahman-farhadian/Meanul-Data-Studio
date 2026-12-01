@@ -86,6 +86,22 @@ database. That one is the record; this one is the live state.
 | `CITY_*` | a box around New York | The city grid. Must match every other component. |
 | `KAFKA_*`, `REDIS_*`, `PG_*` | see `.env.example` | Connections; passwords must match pieces a, b and c. |
 
+## Recovery
+
+Dispatch commits the assignment, offer chain, trip snapshot and pending
+Kafka events together. Later transitions update that snapshot in the same
+transaction as their events. On restart, dispatch restores the active
+trips and drains the outbox before taking new work. The outbox writes the
+Redis projection before publishing a lifecycle event and preserves the
+event ID when acknowledgement has to be retried.
+
+On the first start after an upgrade, dispatch reconstructs earlier active
+assignments from PostgreSQL and reuses their cached pickup routes when
+available. An accepted offer without an assignment keeps its original
+driver and waits if that driver has an active trip. If the stored trip is
+incomplete or its route no longer exists, the startup error names the trip
+for repair.
+
 ## Verify
 
 ```bash
