@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS hailpath.trip_facts
 ENGINE = ReplacingMergeTree(event_time)
 PARTITION BY toYYYYMM(event_date)
 ORDER BY trip_id
-TTL event_date + INTERVAL 365 DAY;
+TTL event_date + INTERVAL 90 DAY;
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS hailpath.trip_facts_mv
 TO hailpath.trip_facts

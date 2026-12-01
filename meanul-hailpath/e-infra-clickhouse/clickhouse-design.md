@@ -15,7 +15,7 @@ identity. Rollups use `SummingMergeTree` or `AggregatingMergeTree`.
 On a fresh volume, trip and offer rollups rebuild once a minute from
 `trip_facts FINAL` and `dispatch_offers FINAL`, which resolve duplicates
 before aggregation. Refreshes are staggered and each target is
-replaced on a successful refresh. Trend panels use the 365-day TTL on
+replaced on a successful refresh. Trend panels use the 90-day TTL on
 the source facts. Existing volumes require an explicit view migration
 and preservation of totals from before the available source history.
 

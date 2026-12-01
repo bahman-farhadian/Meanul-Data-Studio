@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS hailpath.dispatch_offers
 ENGINE = ReplacingMergeTree(event_time)
 PARTITION BY toYYYYMM(event_date)
 ORDER BY (event_id)
-TTL event_date + INTERVAL 365 DAY;
+TTL event_date + INTERVAL 90 DAY;
 
 CREATE TABLE IF NOT EXISTS hailpath.dispatch_funnel_hourly
 (
