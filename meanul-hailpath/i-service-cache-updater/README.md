@@ -73,10 +73,12 @@ removed.
 | `KAFKA_BOOTSTRAP` | the three brokers | Where Kafka is. |
 | `SCHEMA_REGISTRY_URL` | `http://hailpath-schema-registry:8081` | Where the message schemas are explained. |
 | `CACHE_UPDATER_GROUP_ID` | `cache-updater` | The consumer group; changing it re-reads from the start. Each service has its own variable so a single master `.env` cannot give two of them the same group. |
-| `CDC_TOPIC_PATTERN` | `^cdc\..*` | Which topics to follow. |
 | `REDIS_HOST` / `REDIS_PASSWORD` | `hailpath-redis` | The one Redis. The password must match `b-infra-redis/.env`. |
 | `CACHE_BATCH_SIZE` / `CACHE_FLUSH_SECONDS` | `500` / `2.0` | How much is collected before writing and saving position. |
 | `LOG_LEVEL` | `INFO` | `DEBUG` shows every message. |
+
+The topics consumed by this service are defined in
+`cache_updater/__main__.py` under `TOPIC_MAP`.
 
 ## Verify
 
