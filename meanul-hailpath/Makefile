@@ -328,7 +328,7 @@ verify-walk: _need-uv
 verify-sample: _need-uv
 	$(call say,Sample stores)
 	@cd z-lib/hailpath-common && uv sync --extra test >/dev/null
-	@PYTHONPATH="z-lib/hailpath-common:h-bootstrap:i-service-cache-updater:j-service-driver:l-service-dispatch:m-service-city:n-service-clickhouse-sink" \
+	@PYTHONPATH="z-lib/hailpath-common:h-bootstrap:i-service-cache-updater:j-service-driver:l-service-dispatch:m-service-city:n-service-clickhouse-sink:o-service-archiver" \
 		z-lib/hailpath-common/.venv/bin/pytest -c pytest.ini z-config/tests
 
 include z-mk/wait-live.mk

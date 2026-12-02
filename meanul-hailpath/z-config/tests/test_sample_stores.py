@@ -282,6 +282,85 @@ def test_seed_resumes_between_clickhouse_destinations(warehouse, monkeypatch):
         assert identities == [(destination.rows[0][0],)]
 
 
+def test_archiver_waits_for_terminal_fact_and_offer_receipts(warehouse):
+    from archiver_service.__main__ import _prune_batch
+    from clickhouse_sink.__main__ import _collect
+    from clickhouse_sink.batches import Batches
+    from hailpath_common import postgres
+
+    trip_id = 2026091800000096
+    ended = (datetime.now(timezone.utc) - timedelta(hours=25)).replace(microsecond=0)
+    offered = ended - timedelta(minutes=5)
+    fare, payout = Decimal("12.34"), Decimal("9.87")
+    migrations = REPO / "h-bootstrap" / "migrations"
+    with postgres.write_connection() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS drivers (driver_id integer PRIMARY KEY)")
+        conn.execute("INSERT INTO drivers VALUES (1) ON CONFLICT DO NOTHING")
+        for prefix in ("008_", "015_", "018_", "019_", "020_", "022_"):
+            conn.execute(next(migrations.glob(f"{prefix}*.sql")).read_text())
+        conn.execute(
+            """
+            INSERT INTO trips (trip_id, status, rider_id, driver_id, fare_final, driver_payout,
+                               ended_at, pickup_point, dropoff_point)
+            SELECT %s, 'completed', 1, 1, %s, %s, %s, centroid, centroid
+            FROM city_zones WHERE zone_id = 1
+            """,
+            (trip_id, fare, payout, ended),
+        )
+        conn.execute("INSERT INTO trip_ratings (trip_id, rater_type, rating) VALUES (%s, 'rider', 5)",
+                     (trip_id,))
+        conn.execute(
+            """
+            INSERT INTO dispatch_offers
+                (trip_id, driver_id, sequence, offered_at, expires_at, responded_at, status)
+            VALUES (%s, 1, 1, %s, %s, %s, 'accepted')
+            """,
+            (trip_id, offered, offered + timedelta(seconds=20), offered + timedelta(seconds=5)),
+        )
+
+    def counts():
+        with postgres.read_connection() as conn:
+            return conn.execute(
+                """
+                SELECT (SELECT count(*) FROM trips WHERE trip_id = %s),
+                       (SELECT count(*) FROM trip_ratings WHERE trip_id = %s),
+                       (SELECT count(*) FROM dispatch_offers WHERE trip_id = %s)
+                """,
+                (trip_id, trip_id, trip_id),
+            ).fetchone()
+
+    measurements = {}
+
+    def scan(phase, expected):
+        started = time.monotonic()
+        pruned, examined, waiting, _ = _prune_batch("24 hours", 1, (ended, trip_id - 1))
+        after = counts()
+        assert (pruned, examined, waiting, after) == expected
+        measurements[phase] = {
+            "pruned": pruned, "examined": examined, "waiting": waiting,
+            "postgres_rows": after, "seconds": time.monotonic() - started,
+        }
+
+    scan("sink_not_delivering", (0, 1, 1, (1, 1, 1)))
+    batches = Batches()
+    _collect(batches, "trip_lifecycle", {
+        "event_id": uuid.uuid4(), "trip_id": trip_id, "rider_id": 1, "driver_id": 1,
+        "status": "completed", "pickup_zone_id": 1, "dropoff_zone_id": 1,
+        "ended_at": ended, "event_time": ended, "fare_final": fare, "driver_payout": payout,
+        "hotspot_score": 0.1, "is_hotspot_trip": False,
+    })
+    batches.flush()
+    scan("terminal_fact_only", (0, 1, 1, (1, 1, 1)))
+    _collect(batches, "dispatch_offers", {
+        "event_id": uuid.uuid4(), "trip_id": trip_id, "driver_id": 1, "sequence": 1,
+        "status": "accepted", "pickup_zone_id": 1, "offered_at": offered,
+        "event_time": offered + timedelta(seconds=5), "responded_at": offered + timedelta(seconds=5),
+    })
+    batches.flush()
+    scan("warehouse_has_both_receipts", (1, 1, 0, (0, 0, 0)))
+    (SCRATCH / "archiver-receipts.json").write_text(json.dumps(measurements, indent=2) + "\n")
+
+
 def test_warehouse_totals_survive_replay_after_offset_commit_failure(warehouse, monkeypatch):
     from clickhouse_sink.__main__ import _collect, consume
     from clickhouse_sink.batches import Batches

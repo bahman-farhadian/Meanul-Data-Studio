@@ -493,12 +493,13 @@ Kafka → ClickHouse tables. Dispatch freezes hotspot context at quote time.
 
 #### `o-service-archiver`
 
-Deletes OLTP trips with `ended_at` older than `ARCHIVER_RETENTION_HOURS`.
-Analytics remain in ClickHouse.
+Prunes terminal trips past the retention window once ClickHouse confirms
+the terminal fact and recorded offer outcomes.
 
 | Bar | Pass | Fail | Instrument |
 | --- | --- | --- | --- |
-| Backlog | `should_have_been_pruned` = 0: `ended_at IS NOT NULL AND ended_at < now() - ARCHIVER_RETENTION_HOURS` | Growing leftover terminal trips | `make psql` (write proxy): `SELECT count(*) FROM trips WHERE ended_at IS NOT NULL AND ended_at < now() - interval '24 hours';` (use the configured hours) |
+| Outage | Trips and their ratings and offers stay in PostgreSQL until warehouse receipt is complete | Any prune with a missing terminal fact, missing offer, or unresolved delivery | `make verify-sample` |
+| Backlog | Receipt-confirmed work drains using bounded batches. Record examined, waiting, pruned, and elapsed seconds under the laptop workload | Confirmed backlog grows across ticks without recovery | `archive scan` logs and the age-eligible count in the archiver README |
 
 #### `z-config`
 
