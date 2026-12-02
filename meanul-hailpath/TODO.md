@@ -24,7 +24,7 @@ and record the evidence before checking it off. Use the
   and restart the sink after an insert but before offset commit. Canonical events
   and hourly and daily rollups must retain the same trip, offer, revenue and
   payout totals. This reopens the earlier sink deduplication claims.
-- [ ] **Define event time for demand and enrichment.** Count waiting riders from
+- [x] **Define event time for demand and enrichment.** Count waiting riders from
   a stream that includes new requests, recover waiting state after restart,
   exclude stale traffic samples, and make historical hotspot enrichment stable
   under replay. Check the results against known request and telemetry sequences.

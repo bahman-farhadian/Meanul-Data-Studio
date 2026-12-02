@@ -107,3 +107,11 @@ allocates the live range independently of Redis. In the sample, a forced
 collision kept the original rider, rolled back the sequence reservation,
 and left no request in the outbox. The sequence migration recovered the
 highest existing live ID.
+
+The same run verified that city demand subscribes to both request and
+lifecycle events. Rebuilding counts from PostgreSQL recovered one waiting
+rider in `requested` and `matched` and cleared the count after `accepted`.
+With a 60-second traffic window, only the fresh on-trip sample contributed
+speed. The query excluded old and future samples and an older on-trip
+sample superseded by an idle reading. The sink kept the saved hotspot
+score of 0.8 and flag of 1 after replaying both current and legacy records.
