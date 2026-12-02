@@ -160,22 +160,21 @@ zone-demand-prepare:
 .PHONY: verify-data
 verify-data:
 	$(call say,Data)
-	@printf "  bootstrap marker: "
-	@$(COMPOSE) exec -T hailpath-redis redis-cli -a "$(call getenv,REDIS_PASSWORD)" --no-auth-warning \
-		get system:bootstrap:done 2>/dev/null || printf "(not set)\n"
-	@$(COMPOSE) exec -T hailpath-postgres psql -U postgres -d "$(call getenv,PG_DATABASE,hailpath)" -t -c \
+	@marker=$$($(COMPOSE) exec -T hailpath-redis redis-cli --raw get system:bootstrap:done); \
+	printf '  bootstrap marker: %s\n' "$$marker"; \
+	if [ "$$marker" != 1 ]; then printf '  FAIL: bootstrap readiness is missing\n' >&2; exit 1; fi
+	@$(COMPOSE) exec -T hailpath-postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d "$(call getenv,PG_DATABASE,hailpath)" -t -c \
 		"SELECT 'drivers      ' || count(*) FROM drivers UNION ALL \
 		 SELECT 'passengers   ' || count(*) FROM passengers UNION ALL \
 		 SELECT 'trips        ' || count(*) FROM trips UNION ALL \
 		 SELECT 'city_zones   ' || count(*) FROM city_zones UNION ALL \
 		 SELECT 'road segments' || count(*) FROM ways UNION ALL \
-		 SELECT 'seg. traffic ' || count(*) FROM segment_traffic;" 2>/dev/null | sed 's/^ */  /' || true
+		 SELECT 'seg. traffic ' || count(*) FROM segment_traffic;" | sed 's/^ */  /'
 	@$(COMPOSE) exec -T hailpath-clickhouse clickhouse-client --user "$(call getenv,CH_USER)" --password "$(call getenv,CH_PASSWORD)" \
-		--query "SELECT 'trip_events ' || toString(count()) FROM hailpath.trip_events" 2>/dev/null | sed 's/^/  /' || true
+		--query "SELECT 'trip_events ' || toString(count()) FROM hailpath.trip_events FINAL" | sed 's/^/  /'
 	@printf "  redis dbsize driver/passenger/trip/demand: "
 	@for n in 1 2 3 4; do \
-		$(COMPOSE) exec -T hailpath-redis redis-cli -a "$(call getenv,REDIS_PASSWORD)" --no-auth-warning \
-			-n $$n DBSIZE 2>/dev/null | tr -d '\r'; printf " "; \
+		$(COMPOSE) exec -T hailpath-redis redis-cli --raw -n $$n DBSIZE | tr -d '\r'; printf " "; \
 	done; printf "\n"
 	@printf "\n  'trips' is PostgreSQL's OPERATING window, not the whole history. The\n"
 	@printf "  archiver prunes anything ended more than ARCHIVER_RETENTION_HOURS ago,\n"
