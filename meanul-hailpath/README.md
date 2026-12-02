@@ -283,7 +283,10 @@ each component's own README explains the checks in full.
 expects one replica in sync. `verify-schemas` compares every `.avsc` in
 `c-infra-kafka/schemas` with the subject the Registry holds, so a Registry
 left behind by a skipped `make schemas` fails rather than reading as ok.
-`verify-ch` lists MergeTree engines.
+`verify-ch` checks the warehouse catalog and database grants.
+`make verify-backend` runs the live, quality, reconciliation, code, and
+route checks in order. See [backend acceptance](z-docs/backend-acceptance.md)
+for the isolated failure tests and the evidence to record.
 
 A result that looks wrong and is not:
 

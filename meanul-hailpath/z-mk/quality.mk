@@ -3,14 +3,26 @@ verify-quality:
 	$(call say,Data-quality bars)
 	@out=$$($(COMPOSE) exec -T hailpath-clickhouse clickhouse-client --user "$(call getenv,CH_USER)" \
 		--password "$(call getenv,CH_PASSWORD)" --database hailpath --multiquery \
-		--output-format PrettyCompactMonoBlock < z-config/quality.sql); \
+		--output-format TSVRaw < z-config/quality.sql); \
 	printf '%s\n' "$$out"; \
-	if printf '%s' "$$out" | grep -q FAIL; then \
-		printf "\n  $(R)A bar failed.$(X) These are structural invariants, not thresholds -\n"; \
-		printf "  a failure is a real defect in the pipeline, not a tuning question.\n"; \
+	if ! printf '%s\n' "$$out" | awk -F '\t' '/^Q[0-9]+ / { split($$1, label, " "); n++; seen[label[1]]++; if (NF != 4 || $$2 != 0 || $$4 != "ok") failed=1 } END { for (i=0; i<=14; i++) if (seen["Q" i] != 1) failed=1; exit (failed || n != 15) }'; then \
+		printf "\n  $(R)FAIL$(X)    Need exactly one passing result for each quality bar Q0 through Q14.\n"; \
 		exit 1; \
 	fi; \
 	printf "\n  $(G)Every bar passed.$(X)\n"
+
+.PHONY: verify-reconciliation
+verify-reconciliation:
+	$(call say,Warehouse reconciliation)
+	@python3 z-config/reconcile-warehouse.py --database "$(call getenv,PG_DATABASE,hailpath)"
+
+.PHONY: verify-backend
+verify-backend:
+	@$(MAKE) --no-print-directory verify
+	@$(MAKE) --no-print-directory verify-quality
+	@$(MAKE) --no-print-directory verify-reconciliation
+	@$(MAKE) --no-print-directory verify-walk
+	@$(MAKE) --no-print-directory verify-positions
 
 # make capacity's recipe is ONE continued shell command and must stay that
 # way. Every comment about it lives here, above the target, because a `#`

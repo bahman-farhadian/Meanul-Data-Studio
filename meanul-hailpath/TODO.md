@@ -64,7 +64,8 @@ and record the evidence before checking it off. Use the
   an isolated stack. Reconcile PostgreSQL outcomes with ClickHouse events and
   rollups. Require `make verify`, `make verify-quality`,
   `make verify-walk`, and `make verify-positions` with live ended routes.
-  Record counts, discrepancies and recovery results.
+  Record counts, discrepancies and recovery results using the
+  [backend acceptance runbook](z-docs/backend-acceptance.md).
 
 ## 5. Redesign Grafana after backend acceptance
 
