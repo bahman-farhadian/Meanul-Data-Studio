@@ -9,15 +9,19 @@ the current checked-out revision and live ended routes.
 Run `make verify-walk` and `make verify-sample` from `meanul-hailpath/`.
 The sample suite uses the disposable `hailpath-goal-sample` Compose
 project, fixed test ports and its own credentials. Its teardown removes
-the sample volumes. It does not need the prepared LION assets.
+the sample volumes it created. It refuses to attach to an existing
+sample project. It does not need the prepared LION assets.
 
 The sample suite exercises bootstrap retry, the sink's failure between
 insert and offset commit, the retained warehouse cutover, the
 ClickHouse role boundaries, and missing receipts during pruning.
-Collect the suite log and the artifacts in its sample scratch directory,
-including `cdc-wal-stalled.json` and `archiver-receipts.json`. The latter
-records a one-trip measurement. Use the live backlog run for laptop-scale
-timings.
+Collect the suite log and the artifacts from the run's evidence
+directory. Set `HAILPATH_SAMPLE_SCRATCH` to choose their parent
+directory. The suite creates one child directory per run. It records
+`bootstrap-resume.json`, `sink-replay.json`, `warehouse-upgrade.json`,
+`cdc-wal-stalled.json`, and `archiver-receipts.json`. The archiver
+sample records a one-trip measurement. Use the live backlog run for
+laptop-scale timings.
 
 ## Live laptop stack
 

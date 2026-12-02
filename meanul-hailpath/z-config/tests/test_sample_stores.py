@@ -7,6 +7,7 @@ tears the compose project down, including its volumes.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import random
@@ -26,7 +27,6 @@ from sample_graph import LATS, LONS, WATER_LAT, WATER_LON, load as load_graph
 
 REPO = Path(__file__).resolve().parents[2]
 COMPOSE_FILE = REPO / "z-config" / "sample-stack" / "docker-compose.yaml"
-SCRATCH = Path(os.environ.get("HAILPATH_SAMPLE_SCRATCH", "/tmp/grok-goal-9d807b438e5a/implementer"))
 PROJECT = "hailpath-goal-sample"
 
 
@@ -47,12 +47,33 @@ def _compose(
         input=stdin,
         env=env,
         cwd=REPO,
+        timeout=240,
     )
 
 
 @pytest.fixture(scope="session")
-def sample_env():
-    SCRATCH.mkdir(parents=True, exist_ok=True)
+def sample_evidence(tmp_path_factory):
+    base = os.environ.get("HAILPATH_SAMPLE_SCRATCH")
+    if base:
+        root = Path(base)
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / uuid.uuid4().hex
+        path.mkdir()
+    else:
+        path = tmp_path_factory.mktemp("hailpath-evidence")
+    print(f"Sample evidence: {path}")
+    return path
+
+
+@pytest.fixture(scope="session")
+def sample_env(request, sample_evidence):
+    suite_lock = Path("/tmp/hailpath-goal-sample.lock").open("a")
+    request.addfinalizer(suite_lock.close)
+    try:
+        fcntl.flock(suite_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pytest.fail(f"another sample run owns {PROJECT}")
+
     passwords = {
         "HAILPATH_SAMPLE_PG_PASSWORD": os.environ.get("HAILPATH_SAMPLE_PG_PASSWORD") or secrets.token_urlsafe(12),
         "HAILPATH_SAMPLE_REDIS_PASSWORD": os.environ.get("HAILPATH_SAMPLE_REDIS_PASSWORD") or secrets.token_urlsafe(12),
@@ -61,36 +82,38 @@ def sample_env():
         "HAILPATH_SAMPLE_CH_READER_PASSWORD": secrets.token_urlsafe(24),
     }
     env = {**os.environ, **passwords}
-    boot_log = SCRATCH / "boot-failed.log"
-    try:
-        up = _compose("up", "-d", "--wait", "--wait-timeout", "180", env=env, check=False)
-        if up.returncode != 0:
-            ps = _compose("ps", env=env, check=False)
-            logs = _compose("logs", "--no-color", "--tail", "80", env=env, check=False)
-            boot_log.write_text(
-                "compose up failed\n\nSTDOUT\n"
-                + up.stdout
-                + "\nSTDERR\n"
-                + up.stderr
-                + "\nPS\n"
-                + ps.stdout
-                + "\nLOGS\n"
-                + logs.stdout
-                + logs.stderr
-            )
-            pytest.fail(f"sample stack failed to boot; see {boot_log}")
-    except Exception as exc:
-        boot_log.write_text(f"sample stack failed to boot: {exc}\n")
-        raise
+    if _compose("ps", "-a", "-q", env=env).stdout.strip():
+        pytest.fail(f"sample project {PROJECT} already has containers")
 
-    os.environ.update(
+    def tear_down():
+        _compose("down", "-v", "--remove-orphans", env=env)
+
+    # Register before up so a partially started stack is cleaned up too.
+    request.addfinalizer(tear_down)
+    boot_log = sample_evidence / "boot-failed.log"
+    up = _compose("up", "-d", "--wait", "--wait-timeout", "180", env=env, check=False)
+    if up.returncode != 0:
+        ps = _compose("ps", env=env, check=False)
+        logs = _compose("logs", "--no-color", "--tail", "80", env=env, check=False)
+        diagnostics = (
+            f"compose up failed\n\nSTDOUT\n{up.stdout}\nSTDERR\n{up.stderr}"
+            f"\nPS\n{ps.stdout}\nLOGS\n{logs.stdout}{logs.stderr}"
+        )
+        for secret in passwords.values():
+            diagnostics = diagnostics.replace(secret, "[redacted]")
+        boot_log.write_text(diagnostics)
+        pytest.fail(f"sample stack failed to boot; see {boot_log}")
+
+    runtime = pytest.MonkeyPatch()
+    request.addfinalizer(runtime.undo)
+    for key, value in (
         {
             "PG_HOST": "127.0.0.1",
             "PG_PORT": "15432",
             "PG_USER": "postgres",
             "PG_PASSWORD": passwords["HAILPATH_SAMPLE_PG_PASSWORD"],
             "PG_DATABASE": "hailpath",
-            "REDIS_URL": f"redis://:{passwords['HAILPATH_SAMPLE_REDIS_PASSWORD']}@127.0.0.1:16379/0",
+            "REDIS_URL": f"redis://:{passwords['HAILPATH_SAMPLE_REDIS_PASSWORD']}@127.0.0.1:16379",
             "CH_HOST": "127.0.0.1",
             "CH_HTTP_PORT": "18123",
             "CH_USER": "hailpath",
@@ -101,13 +124,16 @@ def sample_env():
             "SCHEMA_REGISTRY_URL": "http://127.0.0.1:18081",
             "SCHEMA_DIR": str(REPO / "c-infra-kafka" / "schemas"),
             "MAX_SNAP_KM": "0.5",
-        }
-    )
+        }.items()
+    ):
+        runtime.setenv(key, value)
 
     from hailpath_common import clickhouse, postgres
 
     postgres.reset_pools()
     clickhouse.reset_client()
+    request.addfinalizer(postgres.reset_pools)
+    request.addfinalizer(clickhouse.reset_client)
 
     deadline = time.time() + 60
     last_err = None
@@ -121,20 +147,12 @@ def sample_env():
             time.sleep(1)
     if last_err is not None:
         boot_log.write_text(f"postgres never answered: {last_err}\n")
-        _compose("down", "-v", "--remove-orphans", env=env, check=False)
         pytest.fail(f"postgres never answered: {last_err}")
 
     with postgres.write_connection() as conn:
         load_graph(conn)
 
-    yield passwords
-
-    from hailpath_common import clickhouse as ch
-    from hailpath_common import postgres as pg
-
-    pg.reset_pools()
-    ch.reset_client()
-    _compose("down", "-v", "--remove-orphans", env=env, check=False)
+    return passwords
 
 
 @pytest.fixture(scope="session")
@@ -154,7 +172,7 @@ def warehouse(sample_env):
     return clickhouse.client()
 
 
-def test_stalled_replication_slot_retains_generated_wal(sample_env):
+def test_stalled_replication_slot_retains_generated_wal(sample_env, sample_evidence):
     from hailpath_common import postgres
 
     slot_name = "hailpath_wal_probe"
@@ -179,7 +197,7 @@ def test_stalled_replication_slot_retains_generated_wal(sample_env):
     unconfirmed_growth = during["unconfirmed_wal_bytes"] - before["unconfirmed_wal_bytes"]
     assert retained_growth > 0
     assert unconfirmed_growth == retained_growth
-    (SCRATCH / "cdc-wal-stalled.json").write_text(json.dumps({
+    (sample_evidence / "cdc-wal-stalled.json").write_text(json.dumps({
         "baseline": baseline,
         "stalled": stalled,
         "retained_growth_bytes": retained_growth,
@@ -211,6 +229,7 @@ def test_quiet_cdc_batch_reaches_redis_at_the_flush_deadline(sample_env, monkeyp
     def commit():
         assert clock[0] == pytest.approx(0.25)
         assert json.loads(redis.get(key)) == trip
+        assert redis_client.primary(redis_client.DB_SYSTEM).get(key) is None
         shutdown.requested = True
 
     consumer.poll_once.side_effect = poll
@@ -220,7 +239,7 @@ def test_quiet_cdc_batch_reaches_redis_at_the_flush_deadline(sample_env, monkeyp
     consumer.commit.assert_called_once()
 
 
-def test_seed_resumes_between_clickhouse_destinations(warehouse, monkeypatch):
+def test_seed_resumes_between_clickhouse_destinations(warehouse, monkeypatch, sample_evidence):
     from bootstrap import checkpoint, settings
     from bootstrap.warehouse import Destination, HOTSPOT_COLUMNS
     from hailpath_common import postgres
@@ -282,9 +301,16 @@ def test_seed_resumes_between_clickhouse_destinations(warehouse, monkeypatch):
     for table, destination in destinations.items():
         identities = warehouse.query(f"SELECT event_id FROM hailpath.{table} FINAL").result_rows
         assert identities == [(destination.rows[0][0],)]
+    (sample_evidence / "bootstrap-resume.json").write_text(json.dumps({
+        "anchor_at": resumed["anchor_at"].isoformat(),
+        "verified_before_retry": resumed["verified"],
+        "verified_after_retry": complete["verified"],
+        "ready_at": complete["ready_at"].isoformat(),
+        "load_attempts": loaded,
+    }, indent=2) + "\n")
 
 
-def test_retained_warehouse_upgrades_to_fresh_catalog(warehouse, sample_env):
+def test_retained_warehouse_upgrades_to_fresh_catalog(warehouse, sample_env, sample_evidence):
     def apply(*args):
         return _compose(
             "exec", "-T", "clickhouse", "sh", "-c",
@@ -343,19 +369,31 @@ def test_retained_warehouse_upgrades_to_fresh_catalog(warehouse, sample_env):
 
     upgraded = apply("--upgrade-v2")
     assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
-    assert catalog() == fresh
+    upgraded_catalog = catalog()
+    assert upgraded_catalog == fresh
     assert warehouse.command(
         "SELECT toString(uuid) FROM system.tables WHERE database = 'hailpath' AND name = 'trip_events'"
     ) == trip_events_uuid
-    assert warehouse.command(
+    retained_positions = warehouse.command(
         "SELECT count() FROM hailpath.driver_positions FINAL WHERE driver_id = 986"
-    ) == 1
-    assert warehouse.command(
+    )
+    assert retained_positions == 1
+    historic_trips = warehouse.command(
         "SELECT sum(completed_trips) FROM hailpath._pre_replay_trip_stats_hourly WHERE pickup_zone_id = 258"
-    ) == 3
+    )
+    assert historic_trips == 3
     rerun = apply("--upgrade-v2")
     assert rerun.returncode == 0, rerun.stdout + rerun.stderr
     assert catalog() == fresh
+    (sample_evidence / "warehouse-upgrade.json").write_text(json.dumps({
+        "fresh_objects": len(fresh),
+        "upgraded_objects": len(upgraded_catalog),
+        "trip_events_uuid_preserved": True,
+        "retained_positions": retained_positions,
+        "archived_historic_trips": historic_trips,
+        "retired_gps_rollups_in_active_catalog": 0,
+        "migration_rerun": "passed",
+    }, indent=2) + "\n")
 
 
 def test_warehouse_reader_cannot_insert_and_writer_cannot_install_schema(warehouse, sample_env):
@@ -391,7 +429,7 @@ def test_warehouse_reader_cannot_insert_and_writer_cannot_install_schema(warehou
         writer.close()
 
 
-def test_archiver_waits_for_terminal_fact_and_offer_receipts(warehouse):
+def test_archiver_waits_for_terminal_fact_and_offer_receipts(warehouse, sample_evidence):
     from archiver_service.__main__ import _prune_batch
     from clickhouse_sink.__main__ import _collect
     from clickhouse_sink.batches import Batches
@@ -467,10 +505,10 @@ def test_archiver_waits_for_terminal_fact_and_offer_receipts(warehouse):
     })
     batches.flush()
     scan("warehouse_has_both_receipts", (1, 1, 0, (0, 0, 0)))
-    (SCRATCH / "archiver-receipts.json").write_text(json.dumps(measurements, indent=2) + "\n")
+    (sample_evidence / "archiver-receipts.json").write_text(json.dumps(measurements, indent=2) + "\n")
 
 
-def test_warehouse_totals_survive_replay_after_offset_commit_failure(warehouse, monkeypatch):
+def test_warehouse_totals_survive_replay_after_offset_commit_failure(warehouse, monkeypatch, sample_evidence):
     from clickhouse_sink.__main__ import _collect, consume
     from clickhouse_sink.batches import Batches
     from hailpath_common import clickhouse
@@ -499,6 +537,7 @@ def test_warehouse_totals_survive_replay_after_offset_commit_failure(warehouse, 
             "fare_final": Decimal("12.34"), "driver_payout": Decimal("9.87"),
             "predicted_duration_s": 90, "actual_duration_s": 120,
             "hotspot_score": 0.8, "is_hotspot_trip": True,
+            "ended_at": timestamp,
         }),
         ("dispatch_offers", {
             **common, "event_id": uuid.uuid4(), "sequence": 1,
@@ -557,7 +596,8 @@ def test_warehouse_totals_survive_replay_after_offset_commit_failure(warehouse, 
         consume_once(fail_commit=True)
     money = (1, Decimal("12.34"), Decimal("9.87"))
     expected = ((1,), (0.8, 1), (1,), (1,), money, money, (1, 1), (1,), (1,))
-    assert totals() == expected
+    before = totals()
+    assert before == expected
 
     warehouse.command("SYSTEM STOP MERGES hailpath.trip_events")
     try:
@@ -567,16 +607,29 @@ def test_warehouse_totals_survive_replay_after_offset_commit_failure(warehouse, 
             parameters={"trip": trip_id},
         ).result_rows
         assert physical_count == [(2,)]
-        assert totals() == expected
+        after = totals()
+        assert after == expected
 
         # A retained producer record can arrive without new optional fields.
         completed = events[0][1]
         completed.pop("hotspot_score")
         completed.pop("is_hotspot_trip")
         assert consume_once() == 5
-        assert totals() == expected
+        after_legacy = totals()
+        assert after_legacy == expected
     finally:
         warehouse.command("SYSTEM START MERGES hailpath.trip_events")
+    metrics = (
+        "trip_events", "hotspot_score_and_flag", "trip_facts", "dispatch_offers",
+        "hourly_trips_revenue_payout", "daily_trips_revenue_payout",
+        "funnel_offered_accepted", "driver_positions", "utilization_ticks",
+    )
+    (sample_evidence / "sink-replay.json").write_text(json.dumps({
+        "before_replay": dict(zip(metrics, before)),
+        "after_replay": dict(zip(metrics, after)),
+        "after_legacy_replay": dict(zip(metrics, after_legacy)),
+        "physical_trip_event_rows_after_replay": physical_count[0][0],
+    }, default=str, indent=2) + "\n")
 
 
 def test_traffic_uses_only_fresh_on_trip_speed_samples(warehouse):
@@ -827,7 +880,7 @@ def test_drive_path_does_not_install_a_sea_chord(sample_env):
     assert path == []
 
 
-def test_broker_cache_and_databases(warehouse):
+def test_broker_cache_and_databases(warehouse, sample_evidence):
     from datetime import timedelta
 
     from hailpath_common import postgres, redis_client, routing
@@ -992,8 +1045,8 @@ def test_broker_cache_and_databases(warehouse):
         "trail_points": len(trail),
         "route_km": route_km,
     }
-    (SCRATCH / "broker-cache-db.log").write_text(json.dumps(proof, indent=2, default=str) + "\n")
-    (SCRATCH / "tails.log").write_text(
+    (sample_evidence / "broker-cache-db.log").write_text(json.dumps(proof, indent=2, default=str) + "\n")
+    (sample_evidence / "tails.log").write_text(
         json.dumps(
             {
                 "clickhouse_off_network": ch_off,
@@ -1004,7 +1057,7 @@ def test_broker_cache_and_databases(warehouse):
         )
         + "\n"
     )
-    (SCRATCH / "driver-logs.txt").write_text(
+    (sample_evidence / "driver-logs.txt").write_text(
         json.dumps(
             {
                 "path_vertices": len(verts),

@@ -18,7 +18,7 @@ services:
       POSTGRES_DB: hailpath
       POSTGRES_PASSWORD: ${HAILPATH_SAMPLE_PG_PASSWORD:?}
     ports:
-      - "15432:5432"
+      - "127.0.0.1:15432:5432"
     mem_limit: 1g
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d hailpath"]
@@ -36,7 +36,7 @@ services:
       - -c
       - exec redis-server --requirepass "$$REDIS_PASSWORD" --bind 0.0.0.0 --save "" --appendonly no
     ports:
-      - "16379:6379"
+      - "127.0.0.1:16379:6379"
     mem_limit: 256m
     healthcheck:
       test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
@@ -64,7 +64,7 @@ services:
       KAFKA_NUM_PARTITIONS: 1
       KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
     ports:
-      - "19092:9092"
+      - "127.0.0.1:19092:9092"
     mem_limit: 1g
     healthcheck:
       test:
@@ -85,7 +85,7 @@ services:
       SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
       SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: kafka:29092
     ports:
-      - "18081:8081"
+      - "127.0.0.1:18081:8081"
     mem_limit: 768m
     healthcheck:
       test:
@@ -106,7 +106,7 @@ services:
       CH_READER_PASSWORD: ${HAILPATH_SAMPLE_CH_READER_PASSWORD:?}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     ports:
-      - "18123:8123"
+      - "127.0.0.1:18123:8123"
     volumes:
       - ../../e-infra-clickhouse/ddl:/ddl:ro
       - ../../e-infra-clickhouse/config/clickhouse/users.d/grants.xml:/etc/clickhouse-server/users.d/grants.xml:ro
