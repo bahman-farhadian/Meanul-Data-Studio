@@ -1,17 +1,8 @@
 # o-service-archiver — keeps PostgreSQL's trips table down to what is
 # still transactional.
 #
-# The OLTP/OLAP split this whole project is built on cuts both ways: a
-# trip past ARCHIVER_RETENTION_HOURS old is not something dispatch,
-# driver-service or passenger-service will ever touch again, and it is
-# already durable history in ClickHouse's trip_events (fed continuously by
-# clickhouse-sink from the same trip_lifecycle events every trip already
-# publishes - nothing here triggers or waits on that, it only assumes it
-# already happened by the time a trip is this old).
-#
-# Postgres only, on purpose: no Kafka, no Redis. There is nothing here for
-# another service to consume - this deletes rows, it does not announce
-# anything about them.
+# PostgreSQL trips are eligible after the retention window. The archiver
+# verifies their terminal facts and recorded offers in ClickHouse first.
 #
 # In the full stack this file is include'd by the root docker-compose.yaml.
 # Full-stack runbook: ../README.md
@@ -43,6 +34,8 @@ services:
         condition: service_healthy
       hailpath-postgres:
         condition: service_healthy
+      hailpath-clickhouse:
+        condition: service_healthy
     environment:
       TZ: ${TZ:-UTC}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -55,6 +48,12 @@ services:
       PG_DATABASE: ${PG_DATABASE:-hailpath}
       PG_USER: ${PG_USER:-postgres}
       PG_PASSWORD: ${PG_PASSWORD:?must match a-infra-postgres/.env}
+
+      CH_HOST: ${CH_HOST:-hailpath-clickhouse}
+      CH_HTTP_PORT: ${CH_HTTP_PORT:-8123}
+      CH_DATABASE: ${CH_DATABASE:-hailpath}
+      CH_USER: ${CH_USER:-hailpath}
+      CH_PASSWORD: ${CH_PASSWORD:?must match e-infra-clickhouse/.env}
 
       ARCHIVER_TICK_MINUTES: ${ARCHIVER_TICK_MINUTES:-15.0}
       ARCHIVER_RETENTION_HOURS: ${ARCHIVER_RETENTION_HOURS:-24}
