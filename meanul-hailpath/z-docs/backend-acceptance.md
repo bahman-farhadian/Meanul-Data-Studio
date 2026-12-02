@@ -67,3 +67,28 @@ the retention setting. See the [Debezium runbook](../d-infra-debezium/README.md)
 | CDC outage | Failed check, retained WAL delta, catch-up time, recovered Redis row, successful repeat |
 | Archiver backlog | Age-eligible, examined, waiting, and pruned trips, child counts, elapsed time |
 | Live routes | Count of recent ended routes, all three violation counts, mean route and chord lengths |
+
+## December 2, 2026 sample results
+
+The local laptop passed `make verify-walk` (166 tests) and the isolated
+store suite (17 tests) at `c436016`. The two suites emitted one dependency
+deprecation warning each.
+
+| Sample case | Observed result |
+| --- | --- |
+| Seed interruption | One destination verified before interruption, two after retry. The original seed window and both canonical event IDs survived. |
+| Sink replay | Two physical trip event rows resolved to one logical event and one fact. One logical offer, one driver sample, and one utilization tick remained. Hourly and daily totals stayed at one completed trip, 12.34 revenue, and 9.87 payout. |
+| Retained ClickHouse upgrade | Fresh and upgraded catalogs both had 27 objects. One canonical GPS sample and three historic completed trips were preserved. No retired GPS rollups remained in the active catalog. Rerunning the migration passed. |
+| ClickHouse permissions | The reader queried source and rollup rows. Its insert was denied, and both reader and writer were denied schema creation. |
+| Quiet Redis batch | One change reached the trip database at the test's 250 ms deadline without another Kafka message. The offset advanced after the write. |
+| WAL during a sample stall | Retained and unconfirmed WAL grew by 1,322,960 bytes during the bounded write burst against an unread slot. |
+| Missing warehouse receipt | One trip, one rating, and one offer stayed in PostgreSQL through missing and partial receipt cases. All three rows were removed after both warehouse receipts. The three passes took approximately 8, 10, and 30 ms. |
+
+The live fresh-stack gate, live CDC recovery, and laptop-scale prune
+backlog measurement are pending.
+
+The follow-up run at `a977829` passed all 166 walk tests and 18 sample
+tests. The additional test committed a trip and its request in PostgreSQL,
+lost the acknowledgment after Kafka accepted the first send, and verified
+that the retry produced a second delivery with the same event ID. The
+outbox cleared after the acknowledged retry.

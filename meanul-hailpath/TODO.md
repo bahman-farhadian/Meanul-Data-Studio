@@ -10,7 +10,7 @@ and record the evidence before checking it off. Use the
 - [ ] **Unify trip ID allocation.** Give seed and live trips a collision-safe
   contract across time zones and Redis resets. Verify that a duplicate insert
   cannot publish a request for a different ride.
-- [ ] **Make request delivery durable.** Write the trip and its outbound event
+- [x] **Make request delivery durable.** Write the trip and its outbound event
   in the same PostgreSQL transaction. Verify that a crash after the commit and
   before Kafka delivery still results in one logical request.
 - [ ] **Recover dispatch after restart.** Persist assignment and progress and
@@ -20,7 +20,7 @@ and record the evidence before checking it off. Use the
 
 ## 2. Make ClickHouse safe to replay
 
-- [ ] **Make ingestion and rollups idempotent across restarts.** Replay a batch
+- [x] **Make ingestion and rollups idempotent across restarts.** Replay a batch
   and restart the sink after an insert but before offset commit. Canonical events
   and hourly and daily rollups must retain the same trip, offer, revenue and
   payout totals. This reopens the earlier sink deduplication claims.
@@ -31,14 +31,14 @@ and record the evidence before checking it off. Use the
 
 ## 3. Harden bootstrap, CDC, and retention
 
-- [ ] **Make seed loading resumable.** Track progress per destination and set
+- [x] **Make seed loading resumable.** Track progress per destination and set
   readiness only after reconciliation. Interrupt the load between tables,
   restart it, and verify that no rows are missing or duplicated.
 - [ ] **Make CDC verification fail on actual failures.** Require the connector
   and task to be running, the replication slot to be usable, and cache changes
   to arrive. Measure WAL retained by a stalled slot and document how to recover
   before enforcing a retention limit.
-- [ ] **Flush Redis batches on schedule.** Verify that a small final CDC batch
+- [x] **Flush Redis batches on schedule.** Verify that a small final CDC batch
   reaches Redis within its flush window even if no more messages arrive.
 - [ ] **Gate pruning on warehouse receipt.** Simulate a sink outage and verify
   that eligible trips and their child rows stay in PostgreSQL until receipt is
@@ -46,11 +46,11 @@ and record the evidence before checking it off. Use the
 
 ## 4. Verify schema evolution and clean up leftovers
 
-- [ ] **Make schema changes explicit for retained volumes.** Compare a fresh
+- [x] **Make schema changes explicit for retained volumes.** Compare a fresh
   ClickHouse catalog with an upgraded one. Check table types, keys, retention,
   materialized views, permissions and data preservation. Confirm that retired
   GPS rollups are absent after an upgrade as well as a fresh install.
-- [ ] **Separate database privileges.** Give Grafana a read-only ClickHouse
+- [x] **Separate database privileges.** Give Grafana a read-only ClickHouse
   identity and separate writer and migration permissions. Review PostgreSQL
   service roles and published host ports. Verify that readers can query their
   data and cannot modify it.
@@ -78,6 +78,9 @@ and record the evidence before checking it off. Use the
   data is clear to the viewer.
 
 ## Previous acceptance evidence
+
+The [December 2 sample results](z-docs/backend-acceptance.md#december-2-2026-sample-results)
+record the runtime evidence for the completed backend checks above.
 
 On November 28, 2026, the fresh laptop deployment passed `make verify`,
 `make tiles-health`, `make verify-walk` (135 tests), and
