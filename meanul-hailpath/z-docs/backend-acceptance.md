@@ -36,9 +36,11 @@ For fresh installation, build and start the checked-out revision using
 the root runbook. Once new trips have ended, run `make verify-backend`.
 It runs `verify`, `verify-quality`, `verify-reconciliation`, `verify-walk`
 and `verify-positions` in order. Collect all five outputs.
-`verify-reconciliation` pairs settled PostgreSQL outcomes with ClickHouse
-terminal events and facts, checks trip count, fare and payout by closed
-hour and day, and checks the hourly offer funnel by pickup zone.
+`verify-reconciliation` compares the settled time window in both stores.
+It checks for missing, duplicated, unexpected, and differing terminal
+events and facts, compares the recorded dispatch offers of those trips,
+and verifies trip count, fare and payout by closed hour and day plus the
+hourly offer funnel by pickup zone.
 
 On a copy of the retained warehouse, run the migration with its dependent
 services stopped. Preserve the old catalog and counts, the migration

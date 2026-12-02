@@ -16,11 +16,29 @@ def test_reconciliation_separates_missing_and_duplicate_terminal_rows():
     events = [{"layer": "events", **row} for row in expected]
     duplicate = {"layer": "facts", **expected[0], "trip_id": "1"}
     wrong_fare = {"layer": "facts", **expected[1], "fare_final": "12.35"}
-    report = RECONCILE.compare_outcomes(expected, [*events, duplicate, duplicate, wrong_fare])
+    orphan = {"layer": "facts", **expected[0], "trip_id": "4"}
+    report = RECONCILE.compare_outcomes(expected, [*events, duplicate, duplicate, wrong_fare, orphan])
     assert report["events"]["different"] == 0
     assert report["facts"] == {
-        "postgres_trips": 3, "missing": 1, "different": 1, "duplicates": 1,
-        "examples": [3, 2, 1],
+        "postgres_trips": 3, "warehouse_trips": 3,
+        "missing": 1, "different": 1, "duplicates": 1, "unexpected": 1,
+        "examples": [3, 2, 1, 4],
+    }
+
+
+def test_offer_reconciliation_rejects_replaced_or_duplicated_outcomes():
+    accepted = {"sequence": 1, "driver_id": 2, "status": "accepted", "offered_ms": 1000,
+                "eta_seconds": 30, "distance_to_pickup_m": 200}
+    expected = [{"trip_id": trip_id, "offers": [accepted]} for trip_id in (1, 2, 3)]
+    received = [
+        {"trip_id": "1", **accepted},
+        {"trip_id": "2", **accepted},
+        {"trip_id": "2", **accepted},
+        {"trip_id": "3", **accepted, "status": "declined"},
+    ]
+    assert RECONCILE.compare_offers(expected, received) == {
+        "postgres_offers": 3, "warehouse_offers": 4,
+        "different_trips": 2, "examples": [2, 3],
     }
 
 
