@@ -177,7 +177,7 @@ def warehouse(sample_env):
     return clickhouse.client()
 
 
-def test_stalled_replication_slot_retains_generated_wal(sample_env, sample_evidence):
+def test_stalled_replication_slot_retains_and_recovers_generated_wal(sample_env, sample_evidence):
     from hailpath_common import postgres
 
     slot_name = "hailpath_wal_probe"
@@ -185,8 +185,9 @@ def test_stalled_replication_slot_retains_generated_wal(sample_env, sample_evide
     statement = statement.replace(":'slot_name'", "%s")
     with postgres.dedicated_connection() as conn:
         conn.execute("CREATE TABLE cdc_wal_probe (payload text)")
-        # A temporary logical slot is scoped to this session. Keep it
-        # open across the two reads without consuming any changes.
+        conn.execute("CREATE PUBLICATION hailpath_wal_probe FOR TABLE cdc_wal_probe")
+        # A temporary slot is scoped to this session. Leave it unread
+        # until after the second measurement, then consume from the same slot.
         conn.execute("SELECT pg_create_logical_replication_slot(%s, 'pgoutput', true)", (slot_name,))
         baseline = conn.execute(statement, (slot_name,)).fetchone()[0]
         conn.execute("""
@@ -194,6 +195,20 @@ def test_stalled_replication_slot_retains_generated_wal(sample_env, sample_evide
             SELECT repeat(md5(n::text), 8) FROM generate_series(1, 4096) AS n
         """)
         stalled = conn.execute(statement, (slot_name,)).fetchone()[0]
+        started = time.monotonic()
+        decoded, burst_commit = conn.execute("""
+            SELECT count(*) FILTER (WHERE get_byte(data, 0) = ascii('I')),
+                   (array_agg(lsn ORDER BY lsn DESC) FILTER (WHERE get_byte(data, 0) = ascii('C')))[1]
+            FROM pg_logical_slot_get_binary_changes(
+                %s, NULL, NULL, 'proto_version', '1', 'publication_names', 'hailpath_wal_probe'
+            )
+        """, (slot_name,)).fetchone()
+        catch_up_seconds = time.monotonic() - started
+        recovered = conn.execute(statement, (slot_name,)).fetchone()[0]
+        caught_up, = conn.execute(
+            "SELECT %s::pg_lsn >= %s::pg_lsn",
+            (recovered["slot"]["confirmed_flush_lsn"], burst_commit),
+        ).fetchone()
 
     before, during = baseline["slot"], stalled["slot"]
     assert before["confirmed_flush_lsn"] == during["confirmed_flush_lsn"]
@@ -202,11 +217,21 @@ def test_stalled_replication_slot_retains_generated_wal(sample_env, sample_evide
     unconfirmed_growth = during["unconfirmed_wal_bytes"] - before["unconfirmed_wal_bytes"]
     assert retained_growth > 0
     assert unconfirmed_growth == retained_growth
+    assert decoded == 4096
+    after = recovered["slot"]
+    assert after["invalidation_reason"] is None
+    assert after["confirmed_flush_lsn"] != during["confirmed_flush_lsn"]
+    assert caught_up is True
+    assert after["unconfirmed_wal_bytes"] < during["unconfirmed_wal_bytes"]
     (sample_evidence / "cdc-wal-stalled.json").write_text(json.dumps({
         "baseline": baseline,
         "stalled": stalled,
+        "recovered": recovered,
         "retained_growth_bytes": retained_growth,
         "unconfirmed_growth_bytes": unconfirmed_growth,
+        "decoded_inserts": decoded,
+        "burst_commit_lsn": str(burst_commit),
+        "catch_up_seconds": catch_up_seconds,
     }, indent=2) + "\n")
 
 

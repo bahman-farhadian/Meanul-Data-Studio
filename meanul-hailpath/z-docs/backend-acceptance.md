@@ -123,3 +123,11 @@ withheld delivery and while only the terminal facts were present. The scans
 took approximately 0.19 and 0.21 seconds. Once the offers arrived, the
 archiver removed all 15,000 PostgreSQL rows in approximately 0.51 seconds.
 These timings came from disposable stores on the laptop.
+
+The WAL catch-up run passed all 166 walk tests and 20 sample tests.
+During the disposable PostgreSQL stall, retained and unconfirmed WAL each
+grew by 1,322,904 bytes. Reading the same slot through `pgoutput` decoded
+all 4,096 inserts in approximately 5 ms, advanced the confirmed LSN through
+the burst's commit, and left 96 unconfirmed bytes. Approximately 1.32 MB
+was still retained at that instant because the restart LSN lagged the
+confirmed LSN. The deployed Debezium task and Redis catch-up remain open.
