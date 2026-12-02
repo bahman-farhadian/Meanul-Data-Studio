@@ -49,8 +49,8 @@ credential and supply the two new secrets before recreating the services.
 These are configured in `users.d/grants.xml`. Keep the initial login's
 default database unset so the image can create `hailpath` on first boot.
 On the network:
-`hailpath-clickhouse:8123` (HTTP) and `:9000` (native). On the host:
-`PROXY_CH_HTTP_PORT` and `PROXY_CH_NATIVE_PORT`.
+`hailpath-clickhouse:8123` (HTTP) and `:9000` (native). Host ports
+`PROXY_CH_HTTP_PORT` and `PROXY_CH_NATIVE_PORT` bind to `127.0.0.1`.
 
 ```bash
 make ch-client

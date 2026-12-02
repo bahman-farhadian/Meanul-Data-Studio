@@ -45,8 +45,8 @@ services:
       CH_MAX_QUERY_MEMORY: ${CH_MAX_QUERY_MEMORY:-4294967296}
       CH_MAX_THREADS: ${CH_MAX_THREADS:-4}
     ports:
-      - "${PROXY_CH_HTTP_PORT:-8123}:8123"
-      - "${PROXY_CH_NATIVE_PORT:-9000}:9000"
+      - "127.0.0.1:${PROXY_CH_HTTP_PORT:-8123}:8123"
+      - "127.0.0.1:${PROXY_CH_NATIVE_PORT:-9000}:9000"
     volumes:
       # Individual files, not the two directories. The image entrypoint writes
       # default-user.xml into users.d; a read-only directory mount stops it.

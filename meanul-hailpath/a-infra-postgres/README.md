@@ -32,7 +32,18 @@ make verify-pg
 ## Connecting
 
 User `postgres`, database `hailpath`, password `PG_SUPERUSER_PASSWORD`.
-On the host, port `PROXY_PG_PORT` (default 5432).
+On the host, `127.0.0.1:PROXY_PG_PORT` (default 5432). Services connect
+over the Compose network on port 5432.
+
+## Service roles
+
+The current profile uses the built-in `postgres` superuser for bootstrap
+and graph restore, the driver, passenger, dispatch, city, and archiver
+services, and Debezium logical replication. The Compose variables allow
+alternate logins, but the stack currently provisions no narrower
+PostgreSQL service grants. The shared credential gives each holder full
+database access. Keep it local to this lab stack. PostgreSQL uses SCRAM
+for network connections and trusts the Unix socket inside its container.
 
 ```bash
 make psql

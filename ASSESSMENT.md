@@ -125,6 +125,12 @@ even if each store is internally consistent.
 | S15 | One server | The one ClickHouse answers, and its tables use a MergeTree engine | Server down, or a queried table missing | Version `verify-ch` |
 | S16 | TTL | High-volume playhead tables declare a TTL. Business-event tables keep a longer TTL than playhead | Unbounded playhead growth | Warehouse DDL |
 
+The laptop profile publishes PostgreSQL and ClickHouse on loopback.
+Grafana uses a SELECT-only warehouse login. Ingestion uses an identity
+with source-table INSERT grants, and schema changes use the separate
+migration login. `make verify-ch` checks the live grants, and
+`make verify-sample` exercises both permitted and denied operations.
+
 ### 4.3 Alignment
 
 | # | Bar | Pass | Fail | Instrument kind |
