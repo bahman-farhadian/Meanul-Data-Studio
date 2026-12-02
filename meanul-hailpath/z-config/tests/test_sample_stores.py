@@ -716,6 +716,67 @@ def _metres_to_ways(lat: float, lon: float) -> float:
     return float(row["metres"])
 
 
+def test_committed_ride_request_is_recoverable_after_a_lost_ack(sample_env):
+    from hailpath_common import postgres
+    from hailpath_common.kafka import AvroTopicConsumer, AvroTopicProducer
+    from passenger_service import outbox
+    from passenger_service.__main__ import store_requests
+
+    migrations = REPO / "h-bootstrap" / "migrations"
+    with postgres.write_connection() as conn:
+        for prefix in ("017_", "018_"):
+            conn.execute(next(migrations.glob(f"{prefix}*.sql")).read_text())
+
+    now = datetime.now(timezone.utc)
+    trip = {
+        "rider_id": 1, "pickup_lat": LATS[0], "pickup_lon": LONS[0],
+        "dropoff_lat": LATS[1], "dropoff_lon": LONS[1],
+        "pickup_zone_id": 2, "dropoff_zone_id": 2,
+        "requested_vehicle_type": "economy", "passenger_count": 1, "requested_at": now,
+    }
+    store_requests(now, [trip])
+    trip_id = trip["trip_id"]
+
+    def pending_event():
+        with postgres.read_connection() as conn:
+            return conn.execute(
+                """
+                SELECT o.event_id::text FROM trip_request_outbox o
+                JOIN trips t USING (trip_id)
+                WHERE t.trip_id = %s AND t.status = 'requested'
+                """, (trip_id,),
+            ).fetchone()
+
+    event_id, = pending_event()
+    producer = AvroTopicProducer("trip_requests", "sample")
+    lost_ack = Mock()
+
+    def interrupted(*args, **kwargs):
+        producer.send_confirmed(*args, timeout_seconds=10.0, **kwargs)
+        raise RuntimeError("interrupted after Kafka accepted the request")
+
+    lost_ack.send_confirmed.side_effect = interrupted
+    with pytest.raises(RuntimeError, match="interrupted after Kafka accepted"):
+        outbox.publish_one(lost_ack)
+    assert pending_event() == (event_id,)
+    assert outbox.publish_one(producer)
+    assert pending_event() is None
+
+    consumer = AvroTopicConsumer(
+        ["trip_requests"], group_id=f"sample-request-{trip_id}", from_beginning=True,
+    )
+    try:
+        deliveries = []
+        deadline = time.monotonic() + 15
+        while len(deliveries) < 2 and time.monotonic() < deadline:
+            message = consumer.poll_once(timeout=0.5)
+            if message and message[2]["trip_id"] == trip_id:
+                deliveries.append(message[2]["event_id"])
+    finally:
+        consumer.close()
+    assert deliveries == [event_id, event_id]
+
+
 def test_replayed_accept_stays_one_row_and_commits(sample_env):
     """A trip that already has an accepted offer is not published again.
 
