@@ -777,6 +777,131 @@ def test_committed_ride_request_is_recoverable_after_a_lost_ack(sample_env):
     assert deliveries == [event_id, event_id]
 
 
+def test_dispatch_recovers_committed_assignment_and_progress(sample_env, monkeypatch, sample_evidence):
+    from dispatch_service import __main__ as dispatch
+    from dispatch_service import outbox, recovery
+    from hailpath_common import postgres, redis_client
+    from hailpath_common.kafka import AvroTopicConsumer, AvroTopicProducer
+    from hailpath_common.offers import Offer
+
+    trip_id = 2026091800000093
+    now = datetime.now(timezone.utc)
+    migrations = REPO / "h-bootstrap" / "migrations"
+    with postgres.write_connection() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS drivers (driver_id integer PRIMARY KEY)")
+        conn.execute("ALTER TABLE drivers ADD COLUMN IF NOT EXISTS rating numeric(2,1)")
+        conn.execute("INSERT INTO drivers (driver_id) VALUES (19) ON CONFLICT DO NOTHING")
+        conn.execute("CREATE TABLE IF NOT EXISTS passengers (passenger_id integer PRIMARY KEY, rating numeric(2,1))")
+        conn.execute("INSERT INTO passengers (passenger_id) VALUES (19) ON CONFLICT DO NOTHING")
+        for prefix in ("008_", "015_", "019_", "020_"):
+            conn.execute(next(migrations.glob(f"{prefix}*.sql")).read_text())
+        conn.execute("""
+            INSERT INTO trips (trip_id, rider_id, pickup_zone_id, dropoff_zone_id, requested_at,
+                               pickup_point, dropoff_point)
+            VALUES (%s, 19, 1, 1, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326),
+                    ST_SetSRID(ST_MakePoint(%s, %s), 4326))
+        """, (trip_id, now, LONS[0], LATS[0], LONS[1], LATS[1]))
+
+    redis_driver = redis_client.primary(redis_client.DB_DRIVER)
+    redis_trip = redis_client.primary(redis_client.DB_TRIP)
+    redis_demand = redis_client.primary(redis_client.DB_DEMAND)
+    live_key = redis_client.trip_active_key(trip_id)
+    redis_driver.geoadd(redis_client.geo_available_drivers_key("economy"), (LONS[0], LATS[0], 19))
+    offer = Offer(
+        driver_id=19, sequence=1, status="accepted", eta_seconds=30,
+        distance_to_pickup_m=0, surge_multiplier=1.0, offered_at=now,
+        expires_at=now + timedelta(seconds=20), responded_at=now + timedelta(seconds=2),
+    )
+    monkeypatch.setattr(dispatch, "run_chain", lambda *_: (19, [offer]))
+    request = {
+        "trip_id": trip_id, "rider_id": 19, "requested_at": now,
+        "pickup_zone_id": 1, "dropoff_zone_id": 1,
+        "pickup_lat": LATS[0], "pickup_lon": LONS[0],
+        "dropoff_lat": LATS[1], "dropoff_lon": LONS[1],
+    }
+    rng = random.Random(37)
+    assign_args = (redis_driver, redis_demand, now, "morning", rng, None, 2.0, 3.0, 1.0, 0.3, 5, 25.0)
+    assigned = dispatch.assign(request, *assign_args)
+    assert assigned.driver_id == 19
+    assert dispatch.assign(request, *assign_args) == dispatch.ALREADY_HANDLED
+
+    topics = ("dispatch_offers", "trip_lifecycle")
+    producers = {topic: AvroTopicProducer(topic, "sample-dispatch") for topic in topics}
+
+    def publishers(drop_ack=False):
+        def publisher(topic):
+            def send(*args, **kwargs):
+                producers[topic].send_confirmed(*args, timeout_seconds=10.0, **kwargs)
+                if drop_ack:
+                    raise RuntimeError("interrupted after broker acknowledgment")
+            return SimpleNamespace(send_confirmed=send)
+        return {topic: publisher(topic) for topic in topics}
+
+    def retry_publication():
+        with pytest.raises(RuntimeError, match="interrupted after broker acknowledgment"):
+            outbox.publish_one(publishers(drop_ack=True), redis_trip, 60)
+        assert outbox.publish_one(publishers(), redis_trip, 60)
+
+    retry_publication()
+    retry_publication()
+    trip = recovery.load_active()[trip_id]
+    assert (trip.driver_id, trip.status) == (19, "matched")
+    for status in ("accepted", "en_route_pickup", "arrived", "in_progress", "completed"):
+        previous = trip.status
+        at = trip.next_change_at
+        trip.status = status
+        trip.next_change_at = at + timedelta(seconds=30)
+        milestone = {"accepted": "accepted_at", "arrived": "arrived_at", "in_progress": "started_at"}.get(status)
+        if milestone:
+            setattr(trip, milestone, at)
+        completed = status == "completed"
+        dispatch._write_status(
+            trip, previous, at, 30 if completed else None, Decimal("12.34") if completed else None,
+            None, Decimal("9.87") if completed else None, "card" if completed else None, rng,
+        )
+        if not completed:
+            redis_trip.delete(live_key)
+            trip = recovery.load_active()[trip_id]
+            assert (trip.driver_id, trip.status) == (19, status)
+        else:
+            assert trip_id not in recovery.load_active()
+        retry_publication()
+        if completed:
+            assert redis_trip.get(live_key) is None
+        else:
+            assert json.loads(redis_trip.get(live_key))["status"] == status
+    assert not outbox.publish_one(publishers(), redis_trip, 60)
+
+    consumer = AvroTopicConsumer(list(topics), group_id="sample-dispatch-recovery", from_beginning=True)
+    deliveries = {}
+    try:
+        deadline = time.monotonic() + 15
+        while sum(len(ids) for ids in deliveries.values()) < 14 and time.monotonic() < deadline:
+            message = consumer.poll_once(timeout=0.5)
+            if message and message[2]["trip_id"] == trip_id:
+                topic, _, event = message
+                assert event["driver_id"] == 19
+                deliveries.setdefault(f"{topic}:{event['status']}", []).append(event["event_id"])
+    finally:
+        consumer.close()
+    assert set(deliveries) == {"dispatch_offers:accepted"} | {
+        f"trip_lifecycle:{status}"
+        for status in ("matched", "accepted", "en_route_pickup", "arrived", "in_progress", "completed")
+    }
+    assert all(len(ids) == 2 and ids[0] == ids[1] for ids in deliveries.values())
+    with postgres.read_connection() as conn:
+        assert conn.execute("SELECT status, driver_id FROM trips WHERE trip_id = %s", (trip_id,)).fetchone() == (
+            "completed", 19,
+        )
+        assert conn.execute("SELECT count(*) FROM dispatch_offers WHERE trip_id = %s", (trip_id,)).fetchone() == (1,)
+        assert conn.execute("SELECT count(*) FROM trip_ratings WHERE trip_id = %s", (trip_id,)).fetchone() == (2,)
+    (sample_evidence / "dispatch-recovery.json").write_text(json.dumps({
+        "terminal_status": "completed", "accepted_offers": 1, "ratings": 2,
+        "physical_deliveries": sum(len(ids) for ids in deliveries.values()),
+        "logical_events": len(deliveries),
+    }, indent=2) + "\n")
+
+
 def test_replayed_accept_stays_one_row_and_commits(sample_env):
     """A trip that already has an accepted offer is not published again.
 

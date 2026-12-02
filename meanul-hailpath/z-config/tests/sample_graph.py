@@ -96,6 +96,17 @@ def load(conn) -> None:
                 dropoff_point geometry(Point, 4326) NOT NULL,
                 route geometry,
                 route_km double precision,
+                predicted_duration_s integer,
+                actual_duration_s integer,
+                surge_multiplier numeric(8,3),
+                fare_estimate numeric(10,2),
+                cancellation_reason text,
+                payment_method text,
+                matched_at timestamptz,
+                accepted_at timestamptz,
+                arrived_at timestamptz,
+                started_at timestamptz,
+                updated_at timestamptz NOT NULL DEFAULT now(),
                 ended_at timestamptz
             )
             """

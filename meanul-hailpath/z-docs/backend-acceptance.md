@@ -92,3 +92,10 @@ tests. The additional test committed a trip and its request in PostgreSQL,
 lost the acknowledgment after Kafka accepted the first send, and verified
 that the retry produced a second delivery with the same event ID. The
 outbox cleared after the acknowledged retry.
+
+The dispatch recovery follow-up passed all 166 walk tests and 19 sample
+tests. The sample reloaded committed progress from PostgreSQL, rebuilt
+missing Redis state, and retried Kafka publication after losing each
+acknowledgment. Fourteen Kafka deliveries carried seven stable event IDs.
+The trip completed with one accepted offer, two ratings, and no active
+Redis entry. The live process restart check is pending.
