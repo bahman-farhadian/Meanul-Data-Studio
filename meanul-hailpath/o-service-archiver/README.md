@@ -60,13 +60,14 @@ docker compose exec hailpath-postgres psql -U postgres -d hailpath -c \
 docker compose logs hailpath-archiver --since 20m
 ```
 
-The laptop template examines at most 5,000 candidates every 15 minutes.
+The laptop template examines at most 5,000 candidates every 15 minutes,
+in five batches of 1,000.
 The configured base rate is 4.55 requests per minute, or roughly 68 per
 tick before demand weighting. This is a configuration comparison. Measure
-actual cost using `examined`, `waiting_for_receipt`, `this_tick`, and
-`seconds` in the archive log during an isolated backlog and recovery run.
+actual cost with concurrent services using `examined`,
+`waiting_for_receipt`, `this_tick`, and `seconds` in the archive log.
 
-`make verify-sample` records the same counts and elapsed time for one
-trip in `archiver-receipts.json`. It covers a missing receipt, a partial
-receipt, and pruning after both warehouse writes. A laptop-scale backlog
-run is needed to measure throughput.
+`make verify-sample` records the same counts and elapsed time for a full
+laptop-profile scan in `archiver-receipts.json`. It covers missing receipts,
+terminal facts without offer receipts, and pruning after both warehouse
+writes.

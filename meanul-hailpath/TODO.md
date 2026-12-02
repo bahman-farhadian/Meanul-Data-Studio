@@ -40,7 +40,7 @@ and record the evidence before checking it off. Use the
   before enforcing a retention limit.
 - [x] **Flush Redis batches on schedule.** Verify that a small final CDC batch
   reaches Redis within its flush window even if no more messages arrive.
-- [ ] **Gate pruning on warehouse receipt.** Simulate a sink outage and verify
+- [x] **Gate pruning on warehouse receipt.** Simulate a sink outage and verify
   that eligible trips and their child rows stay in PostgreSQL until receipt is
   confirmed. Check backlog and prune costs against the laptop profile.
 
@@ -66,6 +66,7 @@ and record the evidence before checking it off. Use the
   `make verify-walk`, and `make verify-positions` with live ended routes.
   Record counts, discrepancies and recovery results using the
   [backend acceptance runbook](z-docs/backend-acceptance.md).
+  Measure prune backlog with the other services running.
 
 ## 5. Redesign Grafana after backend acceptance
 

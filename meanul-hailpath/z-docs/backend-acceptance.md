@@ -19,9 +19,9 @@ Collect the suite log and the artifacts from the run's evidence
 directory. Set `HAILPATH_SAMPLE_SCRATCH` to choose their parent
 directory. The suite creates one child directory per run. It records
 `bootstrap-resume.json`, `sink-replay.json`, `warehouse-upgrade.json`,
-`cdc-wal-stalled.json`, and `archiver-receipts.json`. The archiver
-sample records a one-trip measurement. Use the live backlog run for
-laptop-scale timings.
+`cdc-wal-stalled.json`, and `archiver-receipts.json`. The archiver sample
+exercises the laptop profile's full scan ceiling of 5,000 candidates.
+The live backlog run measures the same work with concurrent services.
 
 ## Live laptop stack
 
@@ -84,8 +84,8 @@ deprecation warning each.
 | WAL during a sample stall | Retained and unconfirmed WAL grew by 1,322,960 bytes during the bounded write burst against an unread slot. |
 | Missing warehouse receipt | One trip, one rating, and one offer stayed in PostgreSQL through missing and partial receipt cases. All three rows were removed after both warehouse receipts. The three passes took approximately 8, 10, and 30 ms. |
 
-The live fresh-stack gate, live CDC recovery, and laptop-scale prune
-backlog measurement are pending.
+The live fresh-stack gate, live CDC recovery, and prune backlog measurement
+under concurrent service load are pending.
 
 The follow-up run at `a977829` passed all 166 walk tests and 18 sample
 tests. The additional test committed a trip and its request in PostgreSQL,
@@ -115,3 +115,11 @@ With a 60-second traffic window, only the fresh on-trip sample contributed
 speed. The query excluded old and future samples and an older on-trip
 sample superseded by an idle reading. The sink kept the saved hotspot
 score of 0.8 and flag of 1 after replaying both current and legacy records.
+
+The laptop-profile prune run also passed all 166 walk tests and 20 sample
+tests. Each phase examined 5,000 eligible trips in five batches of 1,000.
+All 5,000 trips, ratings, and offers stayed in PostgreSQL while the sink
+withheld delivery and while only the terminal facts were present. The scans
+took approximately 0.19 and 0.21 seconds. Once the offers arrived, the
+archiver removed all 15,000 PostgreSQL rows in approximately 0.51 seconds.
+These timings came from disposable stores on the laptop.

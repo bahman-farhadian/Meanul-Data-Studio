@@ -447,7 +447,11 @@ def test_archiver_waits_for_terminal_fact_and_offer_receipts(warehouse, sample_e
     from clickhouse_sink.batches import Batches
     from hailpath_common import postgres
 
-    trip_id = 2026091800000096
+    # One full scan ceiling from the root laptop profile.
+    batch_size, batches_per_tick = 1000, 5
+    trip_count = batch_size * batches_per_tick
+    first_id = 2026091600000001
+    last_id = first_id + trip_count - 1
     ended = (datetime.now(timezone.utc) - timedelta(hours=25)).replace(microsecond=0)
     offered = ended - timedelta(minutes=5)
     fare, payout = Decimal("12.34"), Decimal("9.87")
@@ -461,62 +465,80 @@ def test_archiver_waits_for_terminal_fact_and_offer_receipts(warehouse, sample_e
             """
             INSERT INTO trips (trip_id, status, rider_id, driver_id, fare_final, driver_payout,
                                ended_at, pickup_point, dropoff_point)
-            SELECT %s, 'completed', 1, 1, %s, %s, %s, centroid, centroid
-            FROM city_zones WHERE zone_id = 1
+            SELECT sample_id, 'completed', 1, 1, %s, %s, %s, centroid, centroid
+            FROM city_zones CROSS JOIN generate_series(%s::bigint, %s::bigint) AS sample_id
+            WHERE zone_id = 1
             """,
-            (trip_id, fare, payout, ended),
+            (fare, payout, ended, first_id, last_id),
         )
-        conn.execute("INSERT INTO trip_ratings (trip_id, rater_type, rating) VALUES (%s, 'rider', 5)",
-                     (trip_id,))
+        conn.execute(
+            """
+            INSERT INTO trip_ratings (trip_id, rater_type, rating)
+            SELECT sample_id, 'rider', 5 FROM generate_series(%s::bigint, %s::bigint) AS sample_id
+            """,
+            (first_id, last_id),
+        )
         conn.execute(
             """
             INSERT INTO dispatch_offers
                 (trip_id, driver_id, sequence, offered_at, expires_at, responded_at, status)
-            VALUES (%s, 1, 1, %s, %s, %s, 'accepted')
+            SELECT sample_id, 1, 1, %s, %s, %s, 'accepted'
+            FROM generate_series(%s::bigint, %s::bigint) AS sample_id
             """,
-            (trip_id, offered, offered + timedelta(seconds=20), offered + timedelta(seconds=5)),
+            (offered, offered + timedelta(seconds=20), offered + timedelta(seconds=5), first_id, last_id),
         )
 
     def counts():
         with postgres.read_connection() as conn:
             return conn.execute(
                 """
-                SELECT (SELECT count(*) FROM trips WHERE trip_id = %s),
-                       (SELECT count(*) FROM trip_ratings WHERE trip_id = %s),
-                       (SELECT count(*) FROM dispatch_offers WHERE trip_id = %s)
+                SELECT (SELECT count(*) FROM trips WHERE trip_id BETWEEN %(first)s AND %(last)s),
+                       (SELECT count(*) FROM trip_ratings WHERE trip_id BETWEEN %(first)s AND %(last)s),
+                       (SELECT count(*) FROM dispatch_offers WHERE trip_id BETWEEN %(first)s AND %(last)s)
                 """,
-                (trip_id, trip_id, trip_id),
+                {"first": first_id, "last": last_id},
             ).fetchone()
 
     measurements = {}
 
     def scan(phase, expected):
         started = time.monotonic()
-        pruned, examined, waiting, _ = _prune_batch("24 hours", 1, (ended, trip_id - 1))
+        cursor = (ended, first_id - 1)
+        pruned = examined = waiting = 0
+        for _ in range(batches_per_tick):
+            removed, scanned, pending, cursor = _prune_batch("24 hours", batch_size, cursor)
+            assert scanned == batch_size
+            pruned += removed
+            examined += scanned
+            waiting += pending
+        elapsed = time.monotonic() - started
         after = counts()
         assert (pruned, examined, waiting, after) == expected
         measurements[phase] = {
             "pruned": pruned, "examined": examined, "waiting": waiting,
-            "postgres_rows": after, "seconds": time.monotonic() - started,
+            "postgres_rows": after, "seconds": elapsed,
         }
 
-    scan("sink_not_delivering", (0, 1, 1, (1, 1, 1)))
+    retained = (0, trip_count, trip_count, (trip_count,) * 3)
+    scan("sink_not_delivering", retained)
     batches = Batches()
-    _collect(batches, "trip_lifecycle", {
-        "event_id": uuid.uuid4(), "trip_id": trip_id, "rider_id": 1, "driver_id": 1,
-        "status": "completed", "pickup_zone_id": 1, "dropoff_zone_id": 1,
-        "ended_at": ended, "event_time": ended, "fare_final": fare, "driver_payout": payout,
-        "hotspot_score": 0.1, "is_hotspot_trip": False,
-    })
+    for trip_id in range(first_id, last_id + 1):
+        _collect(batches, "trip_lifecycle", {
+            "event_id": uuid.uuid4(), "trip_id": trip_id, "rider_id": 1, "driver_id": 1,
+            "status": "completed", "pickup_zone_id": 1, "dropoff_zone_id": 1,
+            "ended_at": ended, "event_time": ended, "fare_final": fare, "driver_payout": payout,
+            "hotspot_score": 0.1, "is_hotspot_trip": False,
+        })
     batches.flush()
-    scan("terminal_fact_only", (0, 1, 1, (1, 1, 1)))
-    _collect(batches, "dispatch_offers", {
-        "event_id": uuid.uuid4(), "trip_id": trip_id, "driver_id": 1, "sequence": 1,
-        "status": "accepted", "pickup_zone_id": 1, "offered_at": offered,
-        "event_time": offered + timedelta(seconds=5), "responded_at": offered + timedelta(seconds=5),
-    })
+    scan("terminal_fact_only", retained)
+    for trip_id in range(first_id, last_id + 1):
+        _collect(batches, "dispatch_offers", {
+            "event_id": uuid.uuid4(), "trip_id": trip_id, "driver_id": 1, "sequence": 1,
+            "status": "accepted", "pickup_zone_id": 1, "offered_at": offered,
+            "event_time": offered + timedelta(seconds=5), "responded_at": offered + timedelta(seconds=5),
+        })
     batches.flush()
-    scan("warehouse_has_both_receipts", (1, 1, 0, (0, 0, 0)))
+    scan("warehouse_has_both_receipts", (trip_count, trip_count, 0, (0, 0, 0)))
     (sample_evidence / "archiver-receipts.json").write_text(json.dumps(measurements, indent=2) + "\n")
 
 
