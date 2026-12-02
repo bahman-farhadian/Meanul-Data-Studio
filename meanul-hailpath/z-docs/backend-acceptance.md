@@ -19,7 +19,8 @@ Collect the suite log and the artifacts from the run's evidence
 directory. Set `HAILPATH_SAMPLE_SCRATCH` to choose their parent
 directory. The suite creates one child directory per run. It records
 `bootstrap-resume.json`, `sink-replay.json`, `warehouse-upgrade.json`,
-`cdc-wal-stalled.json`, and `archiver-receipts.json`. The archiver sample
+`cdc-wal-stalled.json`, `archiver-receipts.json`, and
+`warehouse-reconciliation.json`. The archiver sample
 exercises the laptop profile's full scan ceiling of 5,000 candidates.
 The live backlog run measures the same work with concurrent services.
 
@@ -131,3 +132,11 @@ all 4,096 inserts in approximately 5 ms, advanced the confirmed LSN through
 the burst's commit, and left 96 unconfirmed bytes. Approximately 1.32 MB
 was still retained at that instant because the restart LSN lagged the
 confirmed LSN. The deployed Debezium task and Redis catch-up remain open.
+
+The reconciliation command ran against the disposable PostgreSQL and
+ClickHouse stores with a fixed clock for its closed windows. It rejected
+5,000 missing offers for 5,000 completed trips. After the offers arrived,
+it matched all 5,000 terminal events, facts and offers with zero
+discrepancies. The hourly and daily rollups both matched 5,000 trips,
+61,700 in revenue, and 49,350 in payouts. The hourly funnel matched 5,000
+offers, all accepted. All 166 walk tests and 20 sample tests passed.

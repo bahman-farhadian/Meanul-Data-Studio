@@ -8,11 +8,13 @@ tears the compose project down, including its volumes.
 from __future__ import annotations
 
 import fcntl
+import importlib.util
 import json
 import os
 import random
 import secrets
 import subprocess
+import sys
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -466,7 +468,9 @@ def test_warehouse_reader_cannot_insert_and_writer_cannot_install_schema(warehou
         writer.close()
 
 
-def test_archiver_waits_for_terminal_fact_and_offer_receipts(warehouse, sample_evidence):
+def test_archiver_waits_for_terminal_fact_and_offer_receipts(
+    warehouse, sample_env, sample_evidence, monkeypatch, capsys,
+):
     from archiver_service.__main__ import _prune_batch
     from clickhouse_sink.__main__ import _collect
     from clickhouse_sink.batches import Batches
@@ -477,7 +481,10 @@ def test_archiver_waits_for_terminal_fact_and_offer_receipts(warehouse, sample_e
     trip_count = batch_size * batches_per_tick
     first_id = 2026091600000001
     last_id = first_id + trip_count - 1
-    ended = (datetime.now(timezone.utc) - timedelta(hours=25)).replace(microsecond=0)
+    # Keep the cohort age-eligible and make its hour and day close together
+    # so the reconciliation command can examine both with a fixed clock.
+    midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    ended = midnight - timedelta(days=1, minutes=10)
     offered = ended - timedelta(minutes=5)
     fare, payout = Decimal("12.34"), Decimal("9.87")
     migrations = REPO / "h-bootstrap" / "migrations"
@@ -556,6 +563,33 @@ def test_archiver_waits_for_terminal_fact_and_offer_receipts(warehouse, sample_e
         })
     batches.flush()
     scan("terminal_fact_only", retained)
+    script = REPO / "z-config" / "reconcile-warehouse.py"
+    spec = importlib.util.spec_from_file_location("reconcile_warehouse", script)
+    reconcile = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reconcile)
+
+    class ReconciliationClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return (ended + timedelta(minutes=20)).astimezone(tz)
+
+    def disposable_query(service, *args, query):
+        services = {"hailpath-postgres": "pg", "hailpath-clickhouse": "clickhouse"}
+        result = _compose("exec", "-T", services[service], *args, env={**os.environ, **sample_env}, stdin=query)
+        return [json.loads(line, parse_float=Decimal) for line in result.stdout.splitlines() if line.strip()]
+
+    monkeypatch.setattr(reconcile, "datetime", ReconciliationClock)
+    monkeypatch.setattr(reconcile, "docker_rows", disposable_query)
+    monkeypatch.setattr(sys, "argv", [str(script), "--database", "hailpath"])
+    for view in ("trip_stats_hourly_mv", "trip_stats_daily_mv"):
+        warehouse.command(f"SYSTEM REFRESH VIEW hailpath.{view}")
+        warehouse.command(f"SYSTEM WAIT VIEW hailpath.{view}")
+    with pytest.raises(SystemExit) as failure:
+        reconcile.main()
+    assert failure.value.code == 1
+    missing_receipts = json.loads(capsys.readouterr().out)
+    assert missing_receipts["terminal_trip_offers"]["different_trips"] == trip_count
+
     for trip_id in range(first_id, last_id + 1):
         _collect(batches, "dispatch_offers", {
             "event_id": uuid.uuid4(), "trip_id": trip_id, "driver_id": 1, "sequence": 1,
@@ -563,6 +597,16 @@ def test_archiver_waits_for_terminal_fact_and_offer_receipts(warehouse, sample_e
             "event_time": offered + timedelta(seconds=5), "responded_at": offered + timedelta(seconds=5),
         })
     batches.flush()
+    warehouse.command("SYSTEM REFRESH VIEW hailpath.dispatch_funnel_hourly_mv")
+    warehouse.command("SYSTEM WAIT VIEW hailpath.dispatch_funnel_hourly_mv")
+    reconcile.main()
+    accepted = json.loads(capsys.readouterr().out)
+    assert accepted["postgres_status_counts"] == {"completed": trip_count}
+    assert accepted["terminal_trip_offers"]["warehouse_offers"] == trip_count
+    assert accepted["rollups"]["trip_daily"]["served_totals"]["trips"] == str(trip_count)
+    (sample_evidence / "warehouse-reconciliation.json").write_text(json.dumps({
+        "before_offer_receipts": missing_receipts, "after_offer_receipts": accepted,
+    }, indent=2) + "\n")
     scan("warehouse_has_both_receipts", (trip_count, trip_count, 0, (0, 0, 0)))
     (sample_evidence / "archiver-receipts.json").write_text(json.dumps(measurements, indent=2) + "\n")
 
