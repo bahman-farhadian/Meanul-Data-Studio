@@ -17,9 +17,11 @@ ch-ddl:
 .PHONY: verify-ch
 verify-ch:
 	$(call say,ClickHouse)
-	@$(COMPOSE) exec -T hailpath-clickhouse clickhouse-client --user "$(call getenv,CH_USER)" --password "$(call getenv,CH_PASSWORD)" \
-		--query "SELECT name, engine FROM system.tables WHERE database='hailpath' AND engine LIKE '%MergeTree' ORDER BY name FORMAT PrettyCompact" 2>/dev/null || true
-	@printf "\n  One ClickHouse. The engines are MergeTree.\n"
+	@problems=$$($(COMPOSE) exec -T hailpath-clickhouse clickhouse-client \
+		--user "$(call getenv,CH_USER)" --password "$(call getenv,CH_PASSWORD)" \
+		--param_database=hailpath --param_allow_missing=0 < e-infra-clickhouse/catalog-check.sql); \
+	if [ -n "$$problems" ]; then printf '%s\n' "$$problems" >&2; exit 1; fi
+	$(call ok,ClickHouse catalog matches the expected tables and views)
 
 .PHONY: ch-client
 ch-client:

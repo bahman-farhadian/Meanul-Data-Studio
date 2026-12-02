@@ -81,6 +81,7 @@ services:
     volumes:
       - ./ddl:/ddl:ro
       - ./ddl/apply-ddl.sh:/apply-ddl.sh:ro
+      - ./catalog-check.sql:/catalog-check.sql:ro
     networks:
       - backbone
 

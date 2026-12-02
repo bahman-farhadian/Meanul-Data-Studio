@@ -5,8 +5,7 @@
 # uses IF NOT EXISTS, so running this again changes nothing. That makes it
 # the normal way to roll out a new table: add the file, run the one-shot.
 #
-# What it does NOT do: change a table that already exists. Altering a live
-# table is a decision to take by hand, with the data in front of you.
+# An incompatible existing catalog requires the explicit migration path.
 set -eu
 
 CH_HOST="${CH_HOST:-hailpath-clickhouse}"
@@ -32,10 +31,24 @@ if [ "$attempt" -gt 30 ]; then
     exit 1
 fi
 
+check_catalog() {
+    problems=$(client --param_database=hailpath --param_allow_missing="$1" < /catalog-check.sql) || return 1
+    if [ -n "$problems" ]; then
+        printf '%s\n' "$problems" >&2
+        return 1
+    fi
+}
+
+if ! check_catalog 1; then
+    echo "ClickHouse catalog differs from the current DDL. Review the retained-volume upgrade." >&2
+    exit 1
+fi
+
 for file in /ddl/*.sql; do
     echo "applying $(basename "$file") ..."
     client --multiquery < "$file"
 done
+check_catalog 0
 
 echo
 echo "tables now on the server:"
