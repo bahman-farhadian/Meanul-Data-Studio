@@ -777,6 +777,40 @@ def test_committed_ride_request_is_recoverable_after_a_lost_ack(sample_env):
     assert deliveries == [event_id, event_id]
 
 
+def test_trip_id_collision_rolls_back_reservation_and_outbox(sample_env):
+    from hailpath_common import postgres
+    from hailpath_common.ids import LIVE_TRIP_SEQ_START, new_trip_id, trip_utc_day
+    from passenger_service.__main__ import INSERT_TRIP, store_requests
+    from psycopg.errors import UniqueViolation
+
+    requested_at = datetime(2026, 9, 17, tzinfo=timezone.utc)
+    day = trip_utc_day(requested_at)
+    trip_id = new_trip_id(requested_at, LIVE_TRIP_SEQ_START + 1)
+    existing_trip = {
+        "trip_id": trip_id, "rider_id": 1, "pickup_lat": LATS[0], "pickup_lon": LONS[0],
+        "dropoff_lat": LATS[1], "dropoff_lon": LONS[1], "pickup_zone_id": 2, "dropoff_zone_id": 2,
+        "requested_vehicle_type": "economy", "passenger_count": 1, "requested_at": requested_at,
+    }
+    migrations = REPO / "h-bootstrap" / "migrations"
+    sequence_migration = next(migrations.glob("017_*.sql")).read_text()
+    with postgres.write_connection() as conn:
+        conn.execute(sequence_migration)
+        conn.execute(next(migrations.glob("018_*.sql")).read_text())
+        conn.execute("INSERT INTO live_trip_sequences VALUES (%s, %s)", (day, LIVE_TRIP_SEQ_START))
+        conn.execute(INSERT_TRIP, existing_trip)
+
+    with pytest.raises(UniqueViolation):
+        store_requests(requested_at, [dict(existing_trip, rider_id=2)])
+
+    with postgres.write_connection() as conn:
+        assert conn.execute("SELECT rider_id FROM trips WHERE trip_id = %s", (trip_id,)).fetchone() == (1,)
+        assert conn.execute("SELECT 1 FROM trip_request_outbox WHERE trip_id = %s", (trip_id,)).fetchone() is None
+        sequence = "SELECT last_seq FROM live_trip_sequences WHERE utc_day = %s"
+        assert conn.execute(sequence, (day,)).fetchone() == (LIVE_TRIP_SEQ_START,)
+        conn.execute(sequence_migration)
+        assert conn.execute(sequence, (day,)).fetchone() == (LIVE_TRIP_SEQ_START + 1,)
+
+
 def test_dispatch_recovers_committed_assignment_and_progress(sample_env, monkeypatch, sample_evidence):
     from dispatch_service import __main__ as dispatch
     from dispatch_service import outbox, recovery

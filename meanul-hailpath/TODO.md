@@ -7,7 +7,7 @@ and record the evidence before checking it off. Use the
 
 ## 1. Make trips recoverable
 
-- [ ] **Unify trip ID allocation.** Give seed and live trips a collision-safe
+- [x] **Unify trip ID allocation.** Give seed and live trips a collision-safe
   contract across time zones and Redis resets. Verify that a duplicate insert
   cannot publish a request for a different ride.
 - [x] **Make request delivery durable.** Write the trip and its outbound event

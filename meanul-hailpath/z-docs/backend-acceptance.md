@@ -99,3 +99,11 @@ missing Redis state, and retried Kafka publication after losing each
 acknowledgment. Fourteen Kafka deliveries carried seven stable event IDs.
 The trip completed with one accepted offer, two ratings, and no active
 Redis entry. The live process restart check is pending.
+
+The trip ID follow-up passed all 166 walk tests and 20 sample tests.
+The walk suite checked that simulated dates in three time zones use disjoint
+seed IDs within the same UTC day and stay below the live range. PostgreSQL
+allocates the live range independently of Redis. In the sample, a forced
+collision kept the original rider, rolled back the sequence reservation,
+and left no request in the outbox. The sequence migration recovered the
+highest existing live ID.
