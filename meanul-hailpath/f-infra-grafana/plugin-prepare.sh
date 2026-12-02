@@ -15,7 +15,7 @@ image="${image:-grafana/grafana:12.4.15}"
 ver="$(val GRAFANA_CLICKHOUSE_PLUGIN_VERSION)"
 ver="${ver:-4.23.5}"
 # Every other download in this repository runs on the host: lion-fetch,
-# tlc-*-fetch, tiles/prepare.sh and converter-prepare.sh all use host curl,
+# tlc-*-fetch and converter-prepare.sh use host curl,
 # and the image builds already default to BUILD_NETWORK=host. This one
 # downloads from inside a container, so on the bridge it gets whatever
 # resolver the daemon hands it - 8.8.8.8 when the host's resolv.conf names

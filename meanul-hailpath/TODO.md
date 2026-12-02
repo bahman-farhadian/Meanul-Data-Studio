@@ -54,9 +54,11 @@ and record the evidence before checking it off. Use the
   identity and separate writer and migration permissions. Review PostgreSQL
   service roles and published host ports. Verify that readers can query their
   data and cannot modify it.
-- [ ] **Remove confirmed leftovers.** Retire the unused `CDC_TOPIC_PATTERN`
+- [x] **Remove confirmed leftovers.** Retire the unused `CDC_TOPIC_PATTERN`
   configuration. Check for callers of the legacy OSM builder and water-data
   target before retiring their scripts, settings and documentation.
+  Repository search found no remaining callers. Cache updater subscriptions
+  use `TOPIC_MAP`, and `make tiles-prepare` uses the LION graph.
 - [ ] **Pass the backend acceptance gate.** Exercise fresh installation,
   retained-volume upgrade, interrupted bootstrap, CDC outage and sink replay on
   an isolated stack. Reconcile PostgreSQL outcomes with ClickHouse events and
