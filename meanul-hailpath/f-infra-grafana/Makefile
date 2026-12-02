@@ -83,8 +83,8 @@ verify-grafana:
 	$(call say,Grafana panels)
 	@rc=0; out=$$(python3 f-infra-grafana/panel-probe.py \
 		| $(COMPOSE) exec -T hailpath-clickhouse clickhouse-client \
-			--user "$(call getenv,CH_USER)" \
-			--password "$(call getenv,CH_PASSWORD)" \
+			--user hailpath_reader \
+			--password "$(call getenv,CH_READER_PASSWORD)" \
 			--database hailpath --multiquery 2>&1) || rc=$$?; \
 	printf '%s\n' "$$out"; \
 	if [ "$$rc" -ne 0 ] || printf '%s\n' "$$out" | grep -q '^FAIL - '; then \

@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
-  Product user may SELECT/INSERT/DDL on hailpath only. The image
+  The migration user may perform DDL on hailpath. The image
   entrypoint writes users.d/default-user.xml: it removes the unnamed
   default user and creates CLICKHOUSE_USER with the password. Do not
   re-declare the unnamed default user here. ClickHouse 26.8 refuses a
@@ -17,7 +17,31 @@
             <access_management>0</access_management>
             <grants>
                 <query>GRANT SELECT, INSERT, ALTER, CREATE, DROP, TRUNCATE, SHOW ON hailpath.*</query>
+                <query>GRANT SYSTEM VIEWS, SYSTEM MERGES ON hailpath.*</query>
             </grants>
         </hailpath>
+        <hailpath_writer>
+            <password from_env="CH_WRITER_PASSWORD"/>
+            <profile>default</profile>
+            <grants>
+                <query>GRANT SELECT ON hailpath.*</query>
+                <query>GRANT SELECT ON system.tables</query>
+                <query>GRANT INSERT ON hailpath.driver_positions</query>
+                <query>GRANT INSERT ON hailpath.rider_positions</query>
+                <query>GRANT INSERT ON hailpath.driver_last_known</query>
+                <query>GRANT INSERT ON hailpath.trip_events</query>
+                <query>GRANT INSERT ON hailpath.trip_last_status</query>
+                <query>GRANT INSERT ON hailpath.hotspot_history</query>
+                <query>GRANT INSERT ON hailpath.segment_traffic_history</query>
+                <query>GRANT INSERT ON hailpath.dispatch_offers</query>
+            </grants>
+        </hailpath_writer>
+        <hailpath_reader>
+            <password from_env="CH_READER_PASSWORD"/>
+            <profile>default</profile>
+            <grants>
+                <query>GRANT SELECT ON hailpath.*</query>
+            </grants>
+        </hailpath_reader>
     </users>
 </clickhouse>

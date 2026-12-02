@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from xml.etree import ElementTree
 
 TESTS = Path(__file__).resolve().parent
 # this file lives at meanul-hailpath/z-lib/hailpath-common/tests/
@@ -618,6 +619,15 @@ def test_one_clickhouse_merge_tree():
     # default database is hailpath before the database exists, login fails
     # and CREATE DATABASE never runs.
     assert "<default_database>" not in grants
+    accounts = ElementTree.fromstring(grants).find("users")
+    assert accounts is not None
+    reader = accounts.find("hailpath_reader")
+    writer = accounts.find("hailpath_writer")
+    assert reader is not None and writer is not None
+    assert [query.text for query in reader.findall("grants/query")] == ["GRANT SELECT ON hailpath.*"]
+    writer_grants = [query.text for query in writer.findall("grants/query")]
+    assert "GRANT INSERT ON hailpath.trip_events" in writer_grants
+    assert all(query.startswith(("GRANT SELECT ON ", "GRANT INSERT ON ")) for query in writer_grants)
 
 
 

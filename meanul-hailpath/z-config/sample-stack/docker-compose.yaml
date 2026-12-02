@@ -102,11 +102,14 @@ services:
       CLICKHOUSE_DB: hailpath
       CLICKHOUSE_USER: hailpath
       CLICKHOUSE_PASSWORD: ${HAILPATH_SAMPLE_CH_PASSWORD:?}
+      CH_WRITER_PASSWORD: ${HAILPATH_SAMPLE_CH_WRITER_PASSWORD:?}
+      CH_READER_PASSWORD: ${HAILPATH_SAMPLE_CH_READER_PASSWORD:?}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     ports:
       - "18123:8123"
     volumes:
       - ../../e-infra-clickhouse/ddl:/ddl:ro
+      - ../../e-infra-clickhouse/config/clickhouse/users.d/grants.xml:/etc/clickhouse-server/users.d/grants.xml:ro
       - ../../e-infra-clickhouse/ddl/apply-ddl.sh:/apply-ddl.sh:ro
       - ../../e-infra-clickhouse/catalog-check.sql:/catalog-check.sql:ro
       - ../../e-infra-clickhouse/upgrade-v2.sh:/upgrade-v2.sh:ro

@@ -12,8 +12,52 @@ CH_HOST="${CH_HOST:-hailpath-clickhouse}"
 CH_USER="${CH_USER:-default}"
 CH_PASSWORD="${CH_PASSWORD:-}"
 
+if [ "$CH_PASSWORD" = "${CH_READER_PASSWORD:?}" ] ||
+   [ "$CH_PASSWORD" = "${CH_WRITER_PASSWORD:?}" ] ||
+   [ "$CH_READER_PASSWORD" = "$CH_WRITER_PASSWORD" ]; then
+    echo "ClickHouse migration, writer and reader credentials must be distinct." >&2
+    exit 1
+fi
+
 client() {
-    clickhouse-client --host "$CH_HOST" --user "$CH_USER" --password "$CH_PASSWORD" "$@"
+    client_as "$CH_USER" "$CH_PASSWORD" "$@"
+}
+
+client_as() {
+    login=$1
+    pass=$2
+    shift 2
+    clickhouse-client --host "$CH_HOST" --user "$login" --password "$pass" "$@"
+}
+
+verify_access() {
+    reader=$(client_as hailpath_reader "${CH_READER_PASSWORD:?}" --format TSVRaw --multiquery --query "
+        SELECT currentUser() FROM (SELECT count() FROM hailpath.trip_events);
+        CHECK GRANT INSERT ON hailpath.trip_events;
+        CHECK GRANT CREATE TABLE ON hailpath.*;
+        CHECK GRANT ALTER TABLE ON hailpath.trip_events;
+        CHECK GRANT DROP TABLE ON hailpath.trip_events;
+    ")
+    if [ "$reader" != "$(printf 'hailpath_reader\n0\n0\n0\n0')" ]; then
+        echo "Unexpected ClickHouse reader privileges." >&2
+        exit 1
+    fi
+    writer=$(client_as hailpath_writer "${CH_WRITER_PASSWORD:?}" --format TSVRaw --multiquery --query "
+        CHECK GRANT INSERT ON hailpath.trip_events;
+        CHECK GRANT INSERT ON hailpath.trip_stats_hourly;
+        CHECK GRANT CREATE TABLE ON hailpath.*;
+        CHECK GRANT ALTER TABLE ON hailpath.trip_events;
+        CHECK GRANT DROP TABLE ON hailpath.trip_events;
+    ")
+    if [ "$writer" != "$(printf '1\n0\n0\n0\n0')" ]; then
+        echo "Unexpected ClickHouse writer privileges." >&2
+        exit 1
+    fi
+    migration=$(client --format TSVRaw --query "CHECK GRANT CREATE TABLE, DROP VIEW ON hailpath.*")
+    if [ "$migration" != 1 ]; then
+        echo "ClickHouse migration login lacks the required DDL privileges." >&2
+        exit 1
+    fi
 }
 
 echo "waiting for ClickHouse at ${CH_HOST} ..."
@@ -79,6 +123,7 @@ case "${1:-}" in
     --verify)
         require_complete_upgrade
         check_catalog 0
+        verify_access
         ;;
     *)
         echo "Usage: apply-ddl.sh [--upgrade-v2 | --verify]" >&2

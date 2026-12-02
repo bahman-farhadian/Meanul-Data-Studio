@@ -30,15 +30,24 @@ From `meanul-hailpath/`:
 make verify-ch
 ```
 
-Lists MergeTree tables in database `hailpath`.
+Checks the installed warehouse catalog and the live grants of all three
+ClickHouse identities. The sample suite attempts the denied operations on
+its disposable warehouse.
 
 ## Connecting
 
-User `CH_USER` (default `hailpath`), database `hailpath` (`CLICKHOUSE_DB`),
-password `CH_PASSWORD`. `make ch-client` and Grafana open database
-`hailpath`. Grants are on `hailpath.*` only (`users.d/grants.xml`). The
-image still keeps an empty `default` database; do not set that as the
-user's default in `grants.xml` or first boot cannot create `hailpath`.
+Set three distinct secrets in the root `.env` before starting or
+upgrading the stack. On a retained volume, keep the existing migration
+credential and supply the two new secrets before recreating the services.
+
+| Login | Secret | Used by |
+| --- | --- | --- |
+| `hailpath_reader` | `CH_READER_PASSWORD` | Grafana, city, archiver. SELECT on `hailpath.*`. |
+| `hailpath_writer` | `CH_WRITER_PASSWORD` | Bootstrap and sink. INSERT on source tables, plus reads for reconciliation. |
+| `hailpath` | `CH_PASSWORD` | Schema installer, migration and operator CLI. DDL on `hailpath`. |
+
+These are configured in `users.d/grants.xml`. Keep the initial login's
+default database unset so the image can create `hailpath` on first boot.
 On the network:
 `hailpath-clickhouse:8123` (HTTP) and `:9000` (native). On the host:
 `PROXY_CH_HTTP_PORT` and `PROXY_CH_NATIVE_PORT`.

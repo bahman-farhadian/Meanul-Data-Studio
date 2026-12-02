@@ -36,7 +36,7 @@ preflight:
 		else printf "  $(G)ok$(X)      no change-me placeholders left\n"; fi; \
 		missing=""; \
 		for v in PG_SUPERUSER_PASSWORD REDIS_PASSWORD \
-		         CH_PASSWORD GRAFANA_ADMIN_PASSWORD \
+		         CH_PASSWORD CH_WRITER_PASSWORD CH_READER_PASSWORD GRAFANA_ADMIN_PASSWORD \
 		         KAFKA_CLUSTER_ID KAFKA_SASL_PASSWORD KAFKA_SSL_STORE_PASSWORD \
 		         KSQLDB_ADMIN_PASSWORD; do \
 			grep -qE "^$$v=.+" $(ENV_FILE) || missing="$$missing $$v"; done; \

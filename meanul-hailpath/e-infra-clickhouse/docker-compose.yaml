@@ -34,6 +34,8 @@ services:
       CLICKHOUSE_USER: ${CH_USER:-hailpath}
       CLICKHOUSE_PASSWORD: ${CH_PASSWORD:?set it in e-infra-clickhouse/.env}
       CLICKHOUSE_DB: hailpath
+      CH_WRITER_PASSWORD: ${CH_WRITER_PASSWORD:?set the warehouse writer password}
+      CH_READER_PASSWORD: ${CH_READER_PASSWORD:?set the warehouse reader password}
       # Read by from_env in config.d/memory.xml and users.d/profiles.xml.
       # Bytes. Compose defaults are the 8g deploy sizes; the laptop .env
       # lowers CH_MEM and these together.
@@ -78,6 +80,8 @@ services:
       CH_HOST: hailpath-clickhouse
       CH_USER: ${CH_USER:-hailpath}
       CH_PASSWORD: ${CH_PASSWORD:?set it in e-infra-clickhouse/.env}
+      CH_WRITER_PASSWORD: ${CH_WRITER_PASSWORD:?set the warehouse writer password}
+      CH_READER_PASSWORD: ${CH_READER_PASSWORD:?set the warehouse reader password}
     volumes:
       - ./ddl:/ddl:ro
       - ./ddl/apply-ddl.sh:/apply-ddl.sh:ro

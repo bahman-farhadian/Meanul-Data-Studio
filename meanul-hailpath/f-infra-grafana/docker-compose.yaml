@@ -43,8 +43,8 @@ services:
       GF_NEWS_NEWS_FEED_ENABLED: "false"
       # Read by the provisioned data source file, so no password is written
       # into any file in this repository.
-      CH_USER: ${CH_USER:-hailpath}
-      CH_PASSWORD: ${CH_PASSWORD:?set it in f-infra-grafana/.env}
+      CH_USER: hailpath_reader
+      CH_PASSWORD: ${CH_READER_PASSWORD:?set the warehouse reader password}
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/json/hailpath-live-ops.json
       # Rasterized LION roads from hailpath-tiles on the published host port.
       GF_GEOMAP_DEFAULT_BASELAYER_CONFIG: '{"type":"xyz","name":"Hailpath LION","config":{"url":"http://127.0.0.1:${PROXY_TILES_PORT:-8080}/styles/hailpath/{z}/{x}/{y}@2x.png","attribution":"NYC Department of City Planning (LION)","minZoom":10,"maxZoom":14}}'

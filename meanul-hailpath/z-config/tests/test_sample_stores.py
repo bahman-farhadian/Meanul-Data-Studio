@@ -57,6 +57,8 @@ def sample_env():
         "HAILPATH_SAMPLE_PG_PASSWORD": os.environ.get("HAILPATH_SAMPLE_PG_PASSWORD") or secrets.token_urlsafe(12),
         "HAILPATH_SAMPLE_REDIS_PASSWORD": os.environ.get("HAILPATH_SAMPLE_REDIS_PASSWORD") or secrets.token_urlsafe(12),
         "HAILPATH_SAMPLE_CH_PASSWORD": os.environ.get("HAILPATH_SAMPLE_CH_PASSWORD") or secrets.token_urlsafe(12),
+        "HAILPATH_SAMPLE_CH_WRITER_PASSWORD": secrets.token_urlsafe(24),
+        "HAILPATH_SAMPLE_CH_READER_PASSWORD": secrets.token_urlsafe(24),
     }
     env = {**os.environ, **passwords}
     boot_log = SCRATCH / "boot-failed.log"
@@ -354,6 +356,39 @@ def test_retained_warehouse_upgrades_to_fresh_catalog(warehouse, sample_env):
     rerun = apply("--upgrade-v2")
     assert rerun.returncode == 0, rerun.stdout + rerun.stderr
     assert catalog() == fresh
+
+
+def test_warehouse_reader_cannot_insert_and_writer_cannot_install_schema(warehouse, sample_env):
+    import clickhouse_connect
+    from clickhouse_connect.driver.exceptions import DatabaseError
+
+    def role(name, password_key):
+        return clickhouse_connect.get_client(
+            host="127.0.0.1", port=18123, username=name,
+            password=sample_env[password_key], database="hailpath",
+        )
+
+    reader = role("hailpath_reader", "HAILPATH_SAMPLE_CH_READER_PASSWORD")
+    writer = role("hailpath_writer", "HAILPATH_SAMPLE_CH_WRITER_PASSWORD")
+    denied = r"(?i)not enough privileges|access_denied"
+    try:
+        rows = [[987, 2026091800000094, "on_trip", LATS[0], LONS[0], 258, datetime.now(timezone.utc)]]
+        columns = ["driver_id", "trip_id", "status", "lat", "lon", "zone_id", "event_time"]
+        writer.insert("hailpath.driver_positions", rows, column_names=columns)
+        assert reader.query(
+            "SELECT count() FROM hailpath.driver_positions FINAL WHERE driver_id = 987"
+        ).result_rows == [(1,)]
+        assert reader.query(
+            "SELECT uniqExactMerge(tick_state) FROM hailpath.driver_utilization_hourly WHERE driver_id = 987"
+        ).result_rows == [(1,)]
+        with pytest.raises(DatabaseError, match=denied):
+            reader.insert("hailpath.driver_positions", rows, column_names=columns)
+        for restricted in (reader, writer):
+            with pytest.raises(DatabaseError, match=denied):
+                restricted.command("CREATE TABLE hailpath._access_probe (n UInt8) ENGINE = MergeTree ORDER BY n")
+    finally:
+        reader.close()
+        writer.close()
 
 
 def test_archiver_waits_for_terminal_fact_and_offer_receipts(warehouse):
