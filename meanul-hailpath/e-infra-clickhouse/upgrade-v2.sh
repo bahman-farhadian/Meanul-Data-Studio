@@ -5,7 +5,9 @@ archive_name() {
 }
 
 object_exists() {
-    client --param_name="$1" --query +        "SELECT count() FROM system.tables WHERE database = 'hailpath' AND name = {name:String}"
+    client --param_name="$1" --query "
+        SELECT count() FROM system.tables WHERE database = 'hailpath' AND name = {name:String}
+    "
 }
 
 record_step() {
@@ -13,7 +15,9 @@ record_step() {
 }
 
 step_done() {
-    done_count=$(client --param_step="$1" --query +        'SELECT count() FROM hailpath._replay_upgrade_steps WHERE step = {step:String}') || return 2
+    done_count=$(client --param_step="$1" --query '
+        SELECT count() FROM hailpath._replay_upgrade_steps WHERE step = {step:String}
+    ') || return 2
     [ "$done_count" -gt 0 ]
 }
 
@@ -60,7 +64,10 @@ archive_old_objects() {
     remove_view driver_activity_hourly_mv driver_activity_hourly
     remove_view rider_activity_hourly_mv rider_activity_hourly
 
-    for archived in driver_positions rider_positions hotspot_history segment_traffic_history +        trip_facts dispatch_offers trip_stats_hourly trip_stats_daily od_matrix_daily +        trip_duration_percentiles_hourly fulfilment_hourly dispatch_funnel_hourly +        driver_utilization_hourly driver_activity_hourly rider_activity_hourly
+    for archived in driver_positions rider_positions hotspot_history segment_traffic_history \
+        trip_facts dispatch_offers trip_stats_hourly trip_stats_daily od_matrix_daily \
+        trip_duration_percentiles_hourly fulfilment_hourly dispatch_funnel_hourly \
+        driver_utilization_hourly driver_activity_hourly rider_activity_hourly
     do
         archive_table "$archived"
     done

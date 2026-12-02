@@ -30,6 +30,11 @@ COMPOSE_FILE = REPO / "z-config" / "sample-stack" / "docker-compose.yaml"
 PROJECT = "hailpath-goal-sample"
 
 
+class SampleCredentials(dict):
+    def __repr__(self):
+        return "SampleCredentials(<redacted>)"
+
+
 def _compose(
     *args: str, env: dict | None = None, check: bool = True, stdin: str | None = None
 ) -> subprocess.CompletedProcess:
@@ -74,13 +79,13 @@ def sample_env(request, sample_evidence):
     except BlockingIOError:
         pytest.fail(f"another sample run owns {PROJECT}")
 
-    passwords = {
+    passwords = SampleCredentials({
         "HAILPATH_SAMPLE_PG_PASSWORD": os.environ.get("HAILPATH_SAMPLE_PG_PASSWORD") or secrets.token_urlsafe(12),
         "HAILPATH_SAMPLE_REDIS_PASSWORD": os.environ.get("HAILPATH_SAMPLE_REDIS_PASSWORD") or secrets.token_urlsafe(12),
         "HAILPATH_SAMPLE_CH_PASSWORD": os.environ.get("HAILPATH_SAMPLE_CH_PASSWORD") or secrets.token_urlsafe(12),
         "HAILPATH_SAMPLE_CH_WRITER_PASSWORD": secrets.token_urlsafe(24),
         "HAILPATH_SAMPLE_CH_READER_PASSWORD": secrets.token_urlsafe(24),
-    }
+    })
     env = {**os.environ, **passwords}
     if _compose("ps", "-a", "-q", env=env).stdout.strip():
         pytest.fail(f"sample project {PROJECT} already has containers")
@@ -328,7 +333,14 @@ def test_retained_warehouse_upgrades_to_fresh_catalog(warehouse, sample_env, sam
         """).result_rows
 
     verified = apply("--verify")
-    assert verified.returncode == 0, verified.stderr
+    assert verified.returncode == 0, (
+        verified.stderr,
+        json.dumps(warehouse.query("""
+            SELECT name, engine, sorting_key, partition_key, engine_full
+            FROM system.tables
+            WHERE database = 'hailpath' AND name IN ('trip_events', 'dispatch_offers')
+        """).result_rows),
+    )
     fresh = catalog()
     trip_events_uuid = warehouse.command(
         "SELECT toString(uuid) FROM system.tables WHERE database = 'hailpath' AND name = 'trip_events'"

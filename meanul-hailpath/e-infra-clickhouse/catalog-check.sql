@@ -52,7 +52,7 @@ SELECT object, 'table engine, key or retention differs' AS problem
 FROM expected_tables e LEFT JOIN catalog c ON e.object = c.name
 WHERE if(c.name = '', {allow_missing:UInt8} = 0,
     c.engine != e.expected_engine
-    OR (c.actual_sort != e.sort_key AND c.actual_sort != concat('tuple(', e.sort_key, ')'))
+    OR c.actual_sort NOT IN (e.sort_key, concat('(', e.sort_key, ')'), concat('tuple(', e.sort_key, ')'))
     OR c.actual_partition != e.part_key
     OR if(e.ttl_days = 0, position(c.engine_ddl, 'ttl') > 0,
         position(c.engine_ddl, concat('ttl', e.ttl_source, '+tointervalday(', toString(e.ttl_days), ')')) = 0
