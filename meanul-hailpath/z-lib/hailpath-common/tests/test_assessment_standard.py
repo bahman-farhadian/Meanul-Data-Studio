@@ -737,7 +737,10 @@ def test_no_haproxy_in_front_of_one_process_stores():
     ch = (HAILPATH / "z-lib" / "hailpath-common" / "hailpath_common" / "clickhouse.py").read_text()
     assert 'config.optional("CH_HOST", "hailpath-clickhouse")' in ch
     postgres = (HAILPATH / "a-infra-postgres" / "docker-compose.yaml").read_text()
-    assert '"${PROXY_PG_PORT:-5432}:5432"' in postgres
+    assert '"127.0.0.1:${PROXY_PG_PORT:-5432}:5432"' in postgres
+    clickhouse = (HAILPATH / "e-infra-clickhouse" / "docker-compose.yaml").read_text()
+    assert '"127.0.0.1:${PROXY_CH_HTTP_PORT:-8123}:8123"' in clickhouse
+    assert '"127.0.0.1:${PROXY_CH_NATIVE_PORT:-9000}:9000"' in clickhouse
     root = (HAILPATH / "Makefile").read_text()
     assert "hailpath-proxy" not in root
     assert "lb-config" not in root
