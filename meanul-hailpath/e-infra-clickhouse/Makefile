@@ -14,13 +14,17 @@ ch-ddl:
 	$(call say,ClickHouse tables)
 	@$(COMPOSE) run --rm ch-ddl-init
 
+.PHONY: ch-migrate
+ch-migrate:
+	$(call say,Retained ClickHouse warehouse)
+	@running=$$($(COMPOSE) ps --status running --services hailpath-clickhouse-sink hailpath-bootstrap hailpath-archiver hailpath-grafana); \
+	if [ -n "$$running" ]; then printf 'Stop these services before migrating:\n%s\n' "$$running" >&2; exit 1; fi
+	@$(COMPOSE) run --rm ch-ddl-init --upgrade-v2
+
 .PHONY: verify-ch
 verify-ch:
 	$(call say,ClickHouse)
-	@problems=$$($(COMPOSE) exec -T hailpath-clickhouse clickhouse-client \
-		--user "$(call getenv,CH_USER)" --password "$(call getenv,CH_PASSWORD)" \
-		--param_database=hailpath --param_allow_missing=0 < e-infra-clickhouse/catalog-check.sql); \
-	if [ -n "$$problems" ]; then printf '%s\n' "$$problems" >&2; exit 1; fi
+	@$(COMPOSE) run --rm ch-ddl-init --verify
 	$(call ok,ClickHouse catalog matches the expected tables and views)
 
 .PHONY: ch-client

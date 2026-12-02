@@ -60,6 +60,39 @@ docker compose run --rm ch-ddl-init
 
 Add a numbered file under `ddl/` and run `make ch-ddl`.
 
+## Upgrade a retained warehouse
+
+`make ch-ddl` checks the existing catalog before adding anything. A volume
+with the old GPS keys or incremental business rollups needs an explicit
+upgrade. Schedule downtime, take a volume backup, and leave the warehouse
+server running. Stop every writer and reader that depends on the table
+names during the cutover. The Make target checks for the packaged sink,
+bootstrap, archiver and Grafana containers.
+
+```bash
+make ch-migrate
+make verify-ch
+```
+
+The migration removes and recreates the affected materialized views. It
+renames their old targets and the replaced source tables to
+`hailpath._pre_replay_*`, then installs the same DDL as a fresh volume.
+It copies retained source rows and compares their canonical keys in both
+directions. The original `trip_events` table stays in place. Its identity
+also ties the warehouse to the seed checkpoint.
+
+The old rollup tables remain queryable under their archive names. The
+new rollups rebuild from available facts, offers and GPS samples. Periods
+whose raw rows already expired remain available through the archive tables.
+Archived raw tables continue to follow their original TTL. Allow
+space for the retained source copies while upgrading.
+
+If a step fails, keep dependent services stopped and rerun
+`make ch-migrate`. The journal skips completed copies and initialization
+refuses an incomplete cutover. Wait for the first scheduled rollup
+refresh after the copy and compare counts, fares, payouts and offer totals
+before resuming the stack. The volume backup is the rollback point.
+
 ## Teardown
 
 ```bash

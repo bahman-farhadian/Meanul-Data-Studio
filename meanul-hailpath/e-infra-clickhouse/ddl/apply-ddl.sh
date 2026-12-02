@@ -32,23 +32,59 @@ if [ "$attempt" -gt 30 ]; then
 fi
 
 check_catalog() {
-    problems=$(client --param_database=hailpath --param_allow_missing="$1" < /catalog-check.sql) || return 1
+    problems=$(client --param_database=hailpath --param_allow_missing="$1" < /catalog-check.sql) || return 2
     if [ -n "$problems" ]; then
         printf '%s\n' "$problems" >&2
         return 1
     fi
 }
 
-if ! check_catalog 1; then
-    echo "ClickHouse catalog differs from the current DDL. Review the retained-volume upgrade." >&2
-    exit 1
-fi
+apply_current_ddl() {
+    for file in /ddl/*.sql; do
+        echo "applying $(basename "$file") ..."
+        client --multiquery < "$file"
+    done
+}
 
-for file in /ddl/*.sql; do
-    echo "applying $(basename "$file") ..."
-    client --multiquery < "$file"
-done
-check_catalog 0
+require_complete_upgrade() {
+    journal=$(client --query "
+        SELECT count() FROM system.tables
+        WHERE database = 'hailpath' AND name = '_replay_upgrade_steps'
+    ")
+    if [ "$journal" -eq 1 ]; then
+        completed=$(client --query "
+            SELECT count() FROM hailpath._replay_upgrade_steps WHERE step = 'complete'
+        ")
+        if [ "$completed" -eq 0 ]; then
+            echo "Retained-volume migration is incomplete. Resume make ch-migrate." >&2
+            exit 1
+        fi
+    fi
+}
+
+case "${1:-}" in
+    --upgrade-v2)
+        . /upgrade-v2.sh
+        upgrade_v2
+        ;;
+    "")
+        require_complete_upgrade
+        if ! check_catalog 1; then
+            echo "Incompatible ClickHouse catalog. Review the retained-volume upgrade." >&2
+            exit 1
+        fi
+        apply_current_ddl
+        check_catalog 0
+        ;;
+    --verify)
+        require_complete_upgrade
+        check_catalog 0
+        ;;
+    *)
+        echo "Usage: apply-ddl.sh [--upgrade-v2 | --verify]" >&2
+        exit 2
+        ;;
+esac
 
 echo
 echo "tables now on the server:"
