@@ -282,6 +282,80 @@ def test_seed_resumes_between_clickhouse_destinations(warehouse, monkeypatch):
         assert identities == [(destination.rows[0][0],)]
 
 
+def test_retained_warehouse_upgrades_to_fresh_catalog(warehouse, sample_env):
+    def apply(*args):
+        return _compose(
+            "exec", "-T", "clickhouse", "sh", "-c",
+            'export CH_HOST=localhost CH_USER="$CLICKHOUSE_USER" CH_PASSWORD="$CLICKHOUSE_PASSWORD"; '
+            'exec sh /apply-ddl.sh "$@"',
+            "sh", *args, env={**os.environ, **sample_env}, check=False,
+        )
+
+    def catalog():
+        return warehouse.query("""
+            SELECT name, engine, sorting_key, partition_key, engine_full, as_select
+            FROM system.tables
+            WHERE database = 'hailpath' AND NOT startsWith(name, '_')
+            ORDER BY name
+        """).result_rows
+
+    verified = apply("--verify")
+    assert verified.returncode == 0, verified.stderr
+    fresh = catalog()
+    trip_events_uuid = warehouse.command(
+        "SELECT toString(uuid) FROM system.tables WHERE database = 'hailpath' AND name = 'trip_events'"
+    )
+    warehouse.command("DROP VIEW hailpath.driver_utilization_hourly_mv SYNC")
+    warehouse.command("DROP VIEW hailpath.active_drivers_hourly_mv SYNC")
+    warehouse.command("RENAME TABLE hailpath.driver_positions TO hailpath._fixture_driver_positions")
+    warehouse.command("""
+        CREATE TABLE hailpath.driver_positions AS hailpath._fixture_driver_positions
+        ENGINE = MergeTree PARTITION BY event_date ORDER BY (driver_id, event_time)
+        TTL event_date + INTERVAL 2 DAY
+    """)
+    for actor in ("driver", "rider"):
+        warehouse.command(
+            f"CREATE TABLE hailpath.{actor}_activity_hourly (samples UInt64) "
+            "ENGINE = MergeTree ORDER BY samples"
+        )
+        warehouse.command(
+            f"CREATE MATERIALIZED VIEW hailpath.{actor}_activity_hourly_mv "
+            f"TO hailpath.{actor}_activity_hourly AS SELECT toUInt64({actor}_id) AS samples "
+            f"FROM hailpath.{actor}_positions"
+        )
+    day = datetime.now(timezone.utc).replace(microsecond=0)
+    sample = [986, 2026091800000095, "on_trip", LATS[0], LONS[0], 258, day]
+    warehouse.insert(
+        "hailpath.driver_positions", [sample, sample],
+        column_names=["driver_id", "trip_id", "status", "lat", "lon", "zone_id", "event_time"],
+    )
+    warehouse.command("DROP VIEW hailpath.trip_stats_hourly_mv SYNC")
+    historic_hour = day - timedelta(days=120)
+    warehouse.insert(
+        "hailpath.trip_stats_hourly", [[historic_hour, 258, 3]],
+        column_names=["hour", "pickup_zone_id", "completed_trips"],
+    )
+    refused = apply()
+    assert refused.returncode != 0
+    assert "Incompatible ClickHouse catalog" in refused.stderr
+
+    upgraded = apply("--upgrade-v2")
+    assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
+    assert catalog() == fresh
+    assert warehouse.command(
+        "SELECT toString(uuid) FROM system.tables WHERE database = 'hailpath' AND name = 'trip_events'"
+    ) == trip_events_uuid
+    assert warehouse.command(
+        "SELECT count() FROM hailpath.driver_positions FINAL WHERE driver_id = 986"
+    ) == 1
+    assert warehouse.command(
+        "SELECT sum(completed_trips) FROM hailpath._pre_replay_trip_stats_hourly WHERE pickup_zone_id = 258"
+    ) == 3
+    rerun = apply("--upgrade-v2")
+    assert rerun.returncode == 0, rerun.stdout + rerun.stderr
+    assert catalog() == fresh
+
+
 def test_archiver_waits_for_terminal_fact_and_offer_receipts(warehouse):
     from archiver_service.__main__ import _prune_batch
     from clickhouse_sink.__main__ import _collect

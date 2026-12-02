@@ -93,6 +93,10 @@ refuses an incomplete cutover. Wait for the first scheduled rollup
 refresh after the copy and compare counts, fares, payouts and offer totals
 before resuming the stack. The volume backup is the rollback point.
 
+`make verify-sample` compares a fresh catalog with an upgraded one on the
+isolated sample server. It checks deduplicated GPS keys, preservation of a
+historical total, removal of both retired GPS rollups, and a migration rerun.
+
 ## Teardown
 
 ```bash

@@ -105,6 +105,11 @@ services:
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     ports:
       - "18123:8123"
+    volumes:
+      - ../../e-infra-clickhouse/ddl:/ddl:ro
+      - ../../e-infra-clickhouse/ddl/apply-ddl.sh:/apply-ddl.sh:ro
+      - ../../e-infra-clickhouse/catalog-check.sql:/catalog-check.sql:ro
+      - ../../e-infra-clickhouse/upgrade-v2.sh:/upgrade-v2.sh:ro
     mem_limit: 1g
     ulimits:
       nofile:
