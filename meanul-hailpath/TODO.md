@@ -13,7 +13,7 @@ and record the evidence before checking it off. Use the
 - [x] **Make request delivery durable.** Write the trip and its outbound event
   in the same PostgreSQL transaction. Verify that a crash after the commit and
   before Kafka delivery still results in one logical request.
-- [ ] **Recover dispatch after restart.** Persist assignment and progress and
+- [x] **Recover dispatch after restart.** Persist assignment and progress and
   publish lifecycle transitions from committed state. Exercise crashes after
   offer acceptance, assignment, pickup and completion. Trips must resume or
   reach an explicit terminal outcome without a duplicate assignment.

@@ -19,8 +19,9 @@ Collect the suite log and the artifacts from the run's evidence
 directory. Set `HAILPATH_SAMPLE_SCRATCH` to choose their parent
 directory. The suite creates one child directory per run. It records
 `bootstrap-resume.json`, `sink-replay.json`, `warehouse-upgrade.json`,
-`cdc-wal-stalled.json`, `archiver-receipts.json`, and
-`warehouse-reconciliation.json`. The archiver sample
+`cdc-wal-stalled.json`, `archiver-receipts.json`,
+`warehouse-reconciliation.json`, and `dispatch-worker-crashes.json`.
+The archiver sample
 exercises the laptop profile's full scan ceiling of 5,000 candidates.
 The live backlog run measures the same work with concurrent services.
 
@@ -99,7 +100,7 @@ tests. The sample reloaded committed progress from PostgreSQL, rebuilt
 missing Redis state, and retried Kafka publication after losing each
 acknowledgment. Fourteen Kafka deliveries carried seven stable event IDs.
 The trip completed with one accepted offer, two ratings, and no active
-Redis entry. The live process restart check is pending.
+Redis entry.
 
 The trip ID follow-up passed all 166 walk tests and 20 sample tests.
 The walk suite checked that simulated dates in three time zones use disjoint
@@ -140,3 +141,12 @@ it matched all 5,000 terminal events, facts and offers with zero
 discrepancies. The hourly and daily rollups both matched 5,000 trips,
 61,700 in revenue, and 49,350 in payouts. The hourly funnel matched 5,000
 offers, all accepted. All 166 walk tests and 20 sample tests passed.
+
+The dispatch worker crash test ran the dispatch entry point in fresh
+processes against disposable PostgreSQL, Redis, and Kafka stores. It
+terminated the worker after the joint offer and assignment commit, the
+pickup commit, and the completion commit. Each replacement process ran
+the normal startup recovery. The test removed the Redis projection after
+pickup and used an accelerated clock and a deterministic accepting driver.
+The ride finished with one accepted offer, two ratings, six lifecycle
+events, and an empty outbox. All 166 walk tests and 21 sample tests passed.

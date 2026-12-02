@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import fcntl
 import importlib.util
+import itertools
 import json
+import multiprocessing
 import os
 import random
 import secrets
@@ -785,6 +787,8 @@ def test_waiting_riders_recover_from_committed_trip_status(sample_env):
     refresh_waiting_riders(restarted_zones)
     refresh_waiting_riders(restarted_zones)
     assert restarted_zones[1].waiting_riders == set()
+    with postgres.write_connection() as conn:
+        conn.execute("UPDATE trips SET status = 'cancelled_by_passenger' WHERE trip_id = %s", (trip_id,))
 
 
 def _metres_to_ways(lat: float, lon: float) -> float:
@@ -902,19 +906,17 @@ def test_trip_id_collision_rolls_back_reservation_and_outbox(sample_env):
         assert conn.execute(sequence, (day,)).fetchone() == (LIVE_TRIP_SEQ_START + 1,)
 
 
-def test_dispatch_recovers_committed_assignment_and_progress(sample_env, monkeypatch, sample_evidence):
-    from dispatch_service import __main__ as dispatch
-    from dispatch_service import outbox, recovery
+def _seed_dispatch_request(trip_id, now):
     from hailpath_common import postgres, redis_client
-    from hailpath_common.kafka import AvroTopicConsumer, AvroTopicProducer
-    from hailpath_common.offers import Offer
 
-    trip_id = 2026091800000093
-    now = datetime.now(timezone.utc)
     migrations = REPO / "h-bootstrap" / "migrations"
     with postgres.write_connection() as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS drivers (driver_id integer PRIMARY KEY)")
-        conn.execute("ALTER TABLE drivers ADD COLUMN IF NOT EXISTS rating numeric(2,1)")
+        conn.execute("""
+            ALTER TABLE drivers ADD COLUMN IF NOT EXISTS rating numeric(2,1),
+                                ADD COLUMN IF NOT EXISTS last_lat double precision,
+                                ADD COLUMN IF NOT EXISTS last_lon double precision
+        """)
         conn.execute("INSERT INTO drivers (driver_id) VALUES (19) ON CONFLICT DO NOTHING")
         conn.execute("CREATE TABLE IF NOT EXISTS passengers (passenger_id integer PRIMARY KEY, rating numeric(2,1))")
         conn.execute("INSERT INTO passengers (passenger_id) VALUES (19) ON CONFLICT DO NOTHING")
@@ -927,23 +929,160 @@ def test_dispatch_recovers_committed_assignment_and_progress(sample_env, monkeyp
                     ST_SetSRID(ST_MakePoint(%s, %s), 4326))
         """, (trip_id, now, LONS[0], LATS[0], LONS[1], LATS[1]))
 
+    redis_client.primary(redis_client.DB_DRIVER).geoadd(
+        redis_client.geo_available_drivers_key("economy"), (LONS[0], LATS[0], 19),
+    )
+    return {
+        "trip_id": trip_id, "rider_id": 19, "requested_at": now,
+        "pickup_zone_id": 1, "dropoff_zone_id": 1,
+        "pickup_lat": LATS[0], "pickup_lon": LONS[0],
+        "dropoff_lat": LATS[1], "dropoff_lon": LONS[1],
+    }
+
+
+def _dispatch_worker(trip_id, base_time, stop_after):
+    from dispatch_service import __main__ as dispatch
+    from hailpath_common.offers import Offer
+
+    clock = itertools.count(step=300)
+    assign, write_status = dispatch.assign, dispatch._write_status
+    publish_one = dispatch.outbox.publish_one
+
+    class ProbeConsumer(dispatch.AvroTopicConsumer):
+        def poll_once(self, *args, **kwargs):
+            message = super().poll_once(*args, **kwargs)
+            while message and message[2]["trip_id"] != trip_id:
+                self.commit()
+                message = super().poll_once(*args, **kwargs)
+            return message
+
+    def accept(candidates, surge, now, _rng):
+        driver, eta, distance = candidates[0]
+        return driver, [Offer(
+            driver_id=driver, sequence=1, status="accepted", eta_seconds=eta,
+            distance_to_pickup_m=distance, surge_multiplier=surge, offered_at=now,
+            expires_at=now + timedelta(seconds=20), responded_at=now + timedelta(seconds=2),
+        )]
+
+    def assign_then_exit(request, *args, **kwargs):
+        result = assign(request, *args, **kwargs)
+        if stop_after == "matched" and getattr(result, "trip_id", None) == trip_id:
+            os._exit(83)
+        return result
+
+    def transition_then_exit(trip, *args):
+        write_status(trip, *args)
+        if trip.trip_id == trip_id and trip.status == stop_after:
+            os._exit(83)
+
+    def publish_then_exit(*args):
+        published = publish_one(*args)
+        if stop_after == "drained" and not published:
+            os._exit(0)
+        return published
+
+    dispatch.utc_now = lambda: base_time + timedelta(seconds=next(clock))
+    dispatch.AvroTopicConsumer = ProbeConsumer
+    dispatch.run_chain = accept
+    dispatch.assign = assign_then_exit
+    dispatch._write_status = transition_then_exit
+    dispatch.outbox.publish_one = publish_then_exit
+    dispatch.main()
+
+
+def test_dispatch_worker_resumes_after_committed_crashes(sample_env, monkeypatch, sample_evidence):
+    from hailpath_common import postgres, redis_client
+    from hailpath_common.kafka import AvroTopicConsumer, AvroTopicProducer
+    from hailpath_common.lifecycle import BOOTSTRAP_DONE_KEY
+
+    trip_id = 2026091800000091
+    now = datetime.now(timezone.utc)
+    request = _seed_dispatch_request(trip_id, now)
+    redis_client.primary(redis_client.DB_SYSTEM).set(BOOTSTRAP_DONE_KEY, "1")
+    redis_trip = redis_client.primary(redis_client.DB_TRIP)
+    live_key = redis_client.trip_active_key(trip_id)
+    AvroTopicProducer("trip_requests", "sample-dispatch-crash").send_confirmed(trip_id, request)
+    monkeypatch.setenv("KAFKA_GROUP_ID", "sample-dispatch-crash-worker")
+    monkeypatch.setenv("DISPATCH_TICK_SECONDS", "0.03")
+    monkeypatch.setenv("CANCEL_BY_DRIVER_CHANCE", "0")
+    monkeypatch.setenv("CANCEL_BY_PASSENGER_CHANCE", "0")
+
+    context = multiprocessing.get_context("spawn")
+    stages = ("matched", "in_progress", "completed", "drained")
+    worker_time = now
+    for stage in stages:
+        worker = context.Process(target=_dispatch_worker, args=(trip_id, worker_time, stage))
+        worker.start()
+        try:
+            worker.join(timeout=20)
+            assert worker.exitcode == (0 if stage == "drained" else 83), stage
+        finally:
+            if worker.is_alive():
+                worker.kill()
+                worker.join()
+            worker.close()
+        with postgres.read_connection() as conn:
+            row = conn.execute("SELECT status, driver_id FROM trips WHERE trip_id = %s", (trip_id,)).fetchone()
+            assert row == ("completed" if stage == "drained" else stage, 19)
+            next_change = conn.execute(
+                "SELECT (snapshot->>'next_change_at')::timestamptz FROM dispatch_active WHERE trip_id = %s",
+                (trip_id,),
+            ).fetchone()
+            if next_change:
+                worker_time, = next_change
+        if stage == "in_progress":
+            redis_trip.delete(live_key)
+
+    topics = ("dispatch_offers", "trip_lifecycle")
+    consumer = AvroTopicConsumer(list(topics), group_id="sample-dispatch-crash-audit", from_beginning=True)
+    deliveries = []
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            message = consumer.poll_once(timeout=0.25)
+            if message is None and len(deliveries) >= 7:
+                break
+            if message and message[2]["trip_id"] == trip_id:
+                topic, _, event = message
+                assert event["driver_id"] == 19
+                deliveries.append((topic, event["status"]))
+    finally:
+        consumer.close()
+    expected = [("dispatch_offers", "accepted")]
+    expected.extend(("trip_lifecycle", status) for status in (
+        "matched", "accepted", "en_route_pickup", "arrived", "in_progress", "completed",
+    ))
+    assert sorted(deliveries) == sorted(expected)
+    with postgres.read_connection() as conn:
+        assert conn.execute("SELECT count(*) FROM dispatch_offers WHERE trip_id = %s", (trip_id,)).fetchone() == (1,)
+        assert conn.execute("SELECT count(*) FROM trip_ratings WHERE trip_id = %s", (trip_id,)).fetchone() == (2,)
+        assert conn.execute("SELECT 1 FROM dispatch_outbox WHERE trip_id = %s", (trip_id,)).fetchone() is None
+    assert redis_trip.get(live_key) is None
+    (sample_evidence / "dispatch-worker-crashes.json").write_text(json.dumps({
+        "restarts_after": stages[:-1], "accepted_offers": 1, "ratings": 2, "deliveries": deliveries,
+    }, indent=2) + "\n")
+
+
+def test_dispatch_recovers_committed_assignment_and_progress(sample_env, monkeypatch, sample_evidence):
+    from dispatch_service import __main__ as dispatch
+    from dispatch_service import outbox, recovery
+    from hailpath_common import postgres, redis_client
+    from hailpath_common.kafka import AvroTopicConsumer, AvroTopicProducer
+    from hailpath_common.offers import Offer
+
+    trip_id = 2026091800000093
+    now = datetime.now(timezone.utc)
+    request = _seed_dispatch_request(trip_id, now)
     redis_driver = redis_client.primary(redis_client.DB_DRIVER)
     redis_trip = redis_client.primary(redis_client.DB_TRIP)
     redis_demand = redis_client.primary(redis_client.DB_DEMAND)
     live_key = redis_client.trip_active_key(trip_id)
-    redis_driver.geoadd(redis_client.geo_available_drivers_key("economy"), (LONS[0], LATS[0], 19))
     offer = Offer(
         driver_id=19, sequence=1, status="accepted", eta_seconds=30,
         distance_to_pickup_m=0, surge_multiplier=1.0, offered_at=now,
         expires_at=now + timedelta(seconds=20), responded_at=now + timedelta(seconds=2),
     )
     monkeypatch.setattr(dispatch, "run_chain", lambda *_: (19, [offer]))
-    request = {
-        "trip_id": trip_id, "rider_id": 19, "requested_at": now,
-        "pickup_zone_id": 1, "dropoff_zone_id": 1,
-        "pickup_lat": LATS[0], "pickup_lon": LONS[0],
-        "dropoff_lat": LATS[1], "dropoff_lon": LONS[1],
-    }
     rng = random.Random(37)
     assign_args = (redis_driver, redis_demand, now, "morning", rng, None, 2.0, 3.0, 1.0, 0.3, 5, 25.0)
     assigned = dispatch.assign(request, *assign_args)
