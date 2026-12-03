@@ -1284,7 +1284,7 @@ _NOT_CHECKED = {"TODO.md", "uv.lock", Path(__file__).name}
 def _shipped_files() -> list[Path]:
     out = []
     for path in HAILPATH.rglob("*"):
-        if not path.is_file() or _NOT_SOURCE & set(path.parts):
+        if not path.is_file() or _NOT_SOURCE & set(path.relative_to(HAILPATH).parts):
             continue
         if path.name in _NOT_CHECKED:
             continue
