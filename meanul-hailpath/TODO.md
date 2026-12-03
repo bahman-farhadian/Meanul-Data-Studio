@@ -34,7 +34,7 @@ and record the evidence before checking it off. Use the
 - [x] **Make seed loading resumable.** Track progress per destination and set
   readiness only after reconciliation. Interrupt the load between tables,
   restart it, and verify that no rows are missing or duplicated.
-- [ ] **Make CDC verification fail on actual failures.** Require the connector
+- [x] **Make CDC verification fail on actual failures.** Require the connector
   and task to be running, the replication slot to be usable, and cache changes
   to arrive. Measure WAL retained by a stalled slot and document how to recover
   before enforcing a retention limit.

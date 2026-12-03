@@ -86,8 +86,8 @@ deprecation warning each.
 | WAL during a sample stall | Retained and unconfirmed WAL grew by 1,322,960 bytes during the bounded write burst against an unread slot. |
 | Missing warehouse receipt | One trip, one rating, and one offer stayed in PostgreSQL through missing and partial receipt cases. All three rows were removed after both warehouse receipts. The three passes took approximately 8, 10, and 30 ms. |
 
-The live fresh-stack gate, live CDC recovery, and prune backlog measurement
-under concurrent service load are pending.
+The December 3 deployment below records live CDC recovery and pruning
+under concurrent service load.
 
 The follow-up run at `a977829` passed all 166 walk tests and 18 sample
 tests. The additional test committed a trip and its request in PostgreSQL,
@@ -132,7 +132,7 @@ grew by 1,322,904 bytes. Reading the same slot through `pgoutput` decoded
 all 4,096 inserts in approximately 5 ms, advanced the confirmed LSN through
 the burst's commit, and left 96 unconfirmed bytes. Approximately 1.32 MB
 was still retained at that instant because the restart LSN lagged the
-confirmed LSN. The deployed Debezium task and Redis catch-up remain open.
+confirmed LSN.
 
 The reconciliation command ran against the disposable PostgreSQL and
 ClickHouse stores with a fixed clock for its closed windows. It rejected
@@ -167,3 +167,15 @@ Q0–Q14. Under concurrent service load, the first archiver scan examined
 0.72 seconds. The seeded PostgreSQL counts then stood at 3,265 trips, 5,846
 offers, and 4,512 ratings. This accounts for 3,285 trips, 5,934 offers, and
 4,450 ratings pruned in the first scan.
+
+During the initial snapshot, `verify-cdc` rejected the inactive slot even
+though Connect reported a running task. After streaming began, it passed
+all five topic checks and saw a new PostgreSQL trip in Redis. During the
+controlled outage, `verify-cdc` failed with Connect stopped. The same slot
+held its confirmed LSN for 55 seconds while retained and unconfirmed WAL
+each grew by 244,008 bytes. A trip committed during that interval was
+absent from Redis. After restart it reached Redis at the observed version
+or newer in 130 seconds. At 184 seconds the slot had advanced and
+unconfirmed WAL had fallen from 301,848 to 182,528 bytes. Retained WAL was
+still 5,491,456 bytes at that sample. The repeat `verify-cdc` passed. The
+WAL retention cap remained at `-1` throughout the drill.
