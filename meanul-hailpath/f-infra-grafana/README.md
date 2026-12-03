@@ -48,7 +48,10 @@ User `GRAFANA_ADMIN_USER`, password `GRAFANA_ADMIN_PASSWORD`. Host port
 `PROXY_TILES_PORT` (default 8080). Apply a port change by recreating the
 Grafana and tiles services.
 
-Dashboards: **Dashboards → Hailpath**. Home is live operations.
+Dashboards: **Dashboards → Hailpath**. Home is live operations. The Live
+operations, Driver inspector, and Trip inspector maps share the same LION
+basemap, NYC starting view, and navigation controls. The inspector
+overlays show the selected driver or ride.
 
 ## Dashboard decisions
 

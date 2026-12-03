@@ -36,12 +36,9 @@ def point_layer(name: str, color: str, size: int, opacity: float, *, ref: str = 
     return layer
 
 
-def geomap_options(*layers: dict, fit: bool = False) -> dict:
-    view = {"id": "coords", "lat": 40.72, "lon": -73.94, "zoom": 11}
-    if fit:
-        view.update(id="fit", allLayers=True, zoom=14, padding=12)
+def geomap_options(*layers: dict) -> dict:
     return {
-        "view": view,
+        "view": {"id": "coords", "lat": 40.72, "lon": -73.94, "zoom": 11},
         "controls": {
             "showZoom": True,
             "mouseWheelZoom": False,
@@ -607,7 +604,7 @@ ORDER BY event_time
 """,
             0, 5, 15, 17,
             description="Driver positions within the selected time range. Gaps remain unconnected.",
-            extra={"options": geomap_options(point_layer("Driver samples", "#0b658f", 3, 0.82), fit=True)},
+            extra={"options": geomap_options(point_layer("Driver samples", "#0b658f", 3, 0.82))},
         ),
         panel(
             3,
@@ -765,7 +762,6 @@ ORDER BY event_time
             extra={"options": geomap_options(
                 point_layer("Observed trip path", "#0b658f", 3, 0.92, route=True),
                 point_layer("Rider samples", "#0b658f", 2, 0.65),
-                fit=True,
             )},
         ),
         panel(

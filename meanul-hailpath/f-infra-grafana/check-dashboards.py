@@ -343,19 +343,32 @@ def check() -> list[str]:
         )
 
     live_ops = JSON_DIR / "hailpath-live-ops.json"
+    live_map_options = {}
     if live_ops.is_file():
-        errors.extend(_check_live_ops_open_trips(json.loads(live_ops.read_text())))
+        live_dashboard = json.loads(live_ops.read_text())
+        errors.extend(_check_live_ops_open_trips(live_dashboard))
+        live_maps = [panel for panel in live_dashboard.get("panels", []) if panel.get("type") == "geomap"]
+        if live_maps:
+            live_map_options = live_maps[0].get("options") or {}
+    if not live_map_options:
+        errors.append("Live operations must provide the shared Hailpath map settings")
 
     for path in JSON_DIR.glob("*.json"):
         dash = json.loads(path.read_text())
         for panel in dash.get("panels") or []:
             if panel.get("type") != "geomap":
                 continue
-            basemap = (panel.get("options") or {}).get("basemap") or {}
+            options = panel.get("options") or {}
+            basemap = options.get("basemap") or {}
             if basemap.get("type") != "default" or basemap.get("config"):
                 errors.append(
                     f"{path.name} panel {panel.get('id')}: geomap must inherit the configured Hailpath basemap"
                 )
+            for setting in ("basemap", "view", "controls"):
+                if options.get(setting) != live_map_options.get(setting):
+                    errors.append(
+                        f"{path.name} panel {panel.get('id')}: geomap {setting} must match Live operations"
+                    )
 
     provisioned_map = re.search(r"GF_GEOMAP_DEFAULT_BASELAYER_CONFIG: '([^']+)'", compose)
     try:

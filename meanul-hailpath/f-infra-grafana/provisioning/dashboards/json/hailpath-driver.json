@@ -206,12 +206,10 @@
       },
       "options": {
         "view": {
-          "id": "fit",
+          "id": "coords",
           "lat": 40.72,
           "lon": -73.94,
-          "zoom": 14,
-          "allLayers": true,
-          "padding": 12
+          "zoom": 11
         },
         "controls": {
           "showZoom": true,
