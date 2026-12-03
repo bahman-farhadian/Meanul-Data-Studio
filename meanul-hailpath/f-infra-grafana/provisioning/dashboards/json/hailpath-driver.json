@@ -71,7 +71,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT\n    if(event_time < now() - INTERVAL 2 MINUTE, 'Stale', toString(status)) AS status,\n    lat,\n    lon,\n    speed_kmh,\n    trip_id,\n    dateDiff('second', event_time, now()) AS age_s\nFROM hailpath.driver_last_known FINAL\nWHERE driver_id = '${driver_id}'\n",
+          "rawSql": "SELECT\n    if(event_time < now() - INTERVAL 2 MINUTE, 'Stale', toString(status)) AS status,\n    speed_kmh,\n    trip_id,\n    dateDiff('second', event_time, now()) AS age_s\nFROM hailpath.driver_last_known FINAL\nWHERE driver_id = '${driver_id}'\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
@@ -165,7 +165,7 @@
           "calcs": [
             "lastNotNull"
           ],
-          "fields": "/^(status|speed_kmh|trip_id|age_s)$/"
+          "fields": "/.*/"
         },
         "colorMode": "none",
         "graphMode": "none"

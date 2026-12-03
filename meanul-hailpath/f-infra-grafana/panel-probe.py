@@ -104,7 +104,7 @@ FIELDS = {
         "time congestion_factor", "time speed_samples segments_updated",
     ],
     "driver": [
-        "status lat lon age_s", "event_time lat lon status", "event_time status zone_id lat lon",
+        "status age_s", "event_time lat lon status", "event_time status zone_id lat lon",
         "time", "time utilization",
     ],
     "history": [

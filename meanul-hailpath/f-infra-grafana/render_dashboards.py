@@ -573,8 +573,6 @@ DRIVER = dashboard(
             """
 SELECT
     if(event_time < now() - INTERVAL 2 MINUTE, 'Stale', toString(status)) AS status,
-    lat,
-    lon,
     speed_kmh,
     trip_id,
     dateDiff('second', event_time, now()) AS age_s
@@ -585,7 +583,7 @@ WHERE driver_id = '${driver_id}'
             description="The latest position state is labelled stale after two minutes without a new report.",
             extra={
                 "options": {
-                    "reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^(status|speed_kmh|trip_id|age_s)$/"},
+                    "reduceOptions": {"calcs": ["lastNotNull"], "fields": "/.*/"},
                     "colorMode": "none", "graphMode": "none",
                 },
                 "fieldConfig": field_overrides({
