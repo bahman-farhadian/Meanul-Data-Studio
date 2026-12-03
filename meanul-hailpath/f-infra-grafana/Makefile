@@ -46,9 +46,11 @@ tiles-health:
 	fi; \
 	printf "  $(G)ok$(X)      hailpath-tiles /styles.json 200\n"; \
 	meta=$$($(COMPOSE) exec -T hailpath-grafana wget -qO- "$$base/data/lion.json"); \
-	if ! printf '%s\n' "$$meta" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"ways"'; then \
-		printf "  $(R)FAIL$(X)    LION TileJSON is missing the routing ways layer\n"; exit 1; \
-	fi; \
+	for layer in ways boroughs borough_labels; do \
+		if ! printf '%s\n' "$$meta" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"'"$$layer"'"'; then \
+			printf "  $(R)FAIL$(X)    LION TileJSON is missing %s; run make tiles-prepare\n" "$$layer"; exit 1; \
+		fi; \
+	done; \
 	sample=11/603/769; \
 	bytes=$$($(COMPOSE) exec -T hailpath-grafana wget -qO- "$$base/data/lion/$$sample.pbf" | wc -c); \
 	if [ "$$bytes" -le 0 ]; then \

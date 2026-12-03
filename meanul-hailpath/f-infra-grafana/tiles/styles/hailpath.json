@@ -1,18 +1,26 @@
 {
   "version": 8,
   "name": "Hailpath LION",
+  "glyphs": "{fontstack}/{range}.pbf",
   "sources": {
     "lion": {
       "type": "vector",
       "url": "mbtiles://{lion}",
-      "attribution": "NYC Department of City Planning (LION)"
+      "attribution": "NYC Department of City Planning (LION) and NYC TLC (Taxi Zones)"
     }
   },
   "layers": [
     {
       "id": "background",
       "type": "background",
-      "paint": {"background-color": "#eef2f4"}
+      "paint": {"background-color": "#e0edf3"}
+    },
+    {
+      "id": "borough-footprints",
+      "type": "fill",
+      "source": "lion",
+      "source-layer": "boroughs",
+      "paint": {"fill-color": "#f6f7f3", "fill-outline-color": "#b0c5cd"}
     },
     {
       "id": "ways",
@@ -21,10 +29,22 @@
       "source-layer": "ways",
       "layout": {"line-cap": "round", "line-join": "round"},
       "paint": {
-        "line-color": "#61717c",
-        "line-opacity": 0.8,
-        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.3, 14, 1.5]
+        "line-color": "#708591",
+        "line-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0.3, 14, 0.75],
+        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.25, 12, 0.6, 14, 1.2]
       }
+    },
+    {
+      "id": "borough-labels",
+      "type": "symbol",
+      "source": "lion",
+      "source-layer": "borough_labels",
+      "layout": {
+        "text-field": ["get", "name"],
+        "text-font": ["Noto Sans Regular"],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 10, 11, 13, 15]
+      },
+      "paint": {"text-color": "#495d67", "text-halo-color": "#f6f7f3", "text-halo-width": 1.5}
     }
   ]
 }
