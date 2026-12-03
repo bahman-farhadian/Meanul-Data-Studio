@@ -114,10 +114,14 @@ def test_live_ops_json_has_ingest_and_lag_panels():
         / "hailpath-live-ops.json"
     )
     dash = json.loads(path.read_text())
-    titles = [p.get("title", "") for p in dash.get("panels") or []]
-    blob = "\n".join(titles)
+    panels = {panel["id"]: panel for panel in dash["panels"]}
+    titles = {panel["title"] for panel in panels.values()}
     assert "Trip events per minute" in titles
     assert "Driver positions per minute" in titles
-    assert any("trip_events lag" in t for t in titles), titles
-    assert any("last-known lag" in t or "driver_positions lag" in t for t in titles), titles
-    assert "Trip events per minute" in blob
+    for panel_id, table in ((2, "trip_events"), (3, "driver_last_known")):
+        panel = panels[panel_id]
+        assert panel["type"] == "stat"
+        assert panel["fieldConfig"]["defaults"]["unit"] == "s"
+        sql = panel["targets"][0]["rawSql"]
+        assert "dateDiff('second', maxOrNull(event_time), now()) AS lag_s" in sql
+        assert f"FROM hailpath.{table}" in sql

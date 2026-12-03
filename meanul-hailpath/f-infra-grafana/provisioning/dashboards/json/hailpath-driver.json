@@ -1,7 +1,7 @@
 {
   "uid": "hailpath-driver",
   "title": "Hailpath / Driver inspector",
-  "description": "Lookup one driver_id: trail, status, speed, utilization.",
+  "description": "Inspect one driver's last reported state, observed path, speed, and busy time.",
   "tags": [
     "hailpath",
     "live",
@@ -49,15 +49,15 @@
   "panels": [
     {
       "id": 1,
-      "title": "Latest position",
+      "title": "Latest driver report",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "",
+      "description": "The latest position state is labelled stale after two minutes without a new report.",
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 24,
         "x": 0,
         "y": 0
@@ -71,16 +71,105 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT\n    status,\n    lat,\n    lon,\n    speed_kmh,\n    trip_id\nFROM hailpath.driver_last_known FINAL\nWHERE driver_id = '${driver_id}'\n",
+          "rawSql": "SELECT\n    if(event_time < now() - INTERVAL 2 MINUTE, 'Stale', toString(status)) AS status,\n    lat,\n    lon,\n    speed_kmh,\n    trip_id,\n    dateDiff('second', event_time, now()) AS age_s\nFROM hailpath.driver_last_known FINAL\nWHERE driver_id = '${driver_id}'\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
       ],
       "fieldConfig": {
-        "defaults": {},
-        "overrides": []
+        "defaults": {
+          "noValue": "No report"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Reported state"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "speed_kmh"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Reported speed"
+              },
+              {
+                "id": "unit",
+                "value": "velocitykmh"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "trip_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Trip"
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open trip",
+                    "url": "/d/hailpath-trip?var-trip_id=${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "age_s"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Report age"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
       },
-      "options": {}
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^(status|speed_kmh|trip_id|age_s)$/"
+        },
+        "colorMode": "none",
+        "graphMode": "none"
+      }
     },
     {
       "id": 2,
@@ -90,12 +179,12 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "",
+      "description": "Driver positions within the selected time range. Gaps remain unconnected.",
       "gridPos": {
-        "h": 20,
-        "w": 12,
+        "h": 17,
+        "w": 15,
         "x": 0,
-        "y": 4
+        "y": 5
       },
       "targets": [
         {
@@ -166,7 +255,7 @@
     },
     {
       "id": 3,
-      "title": "Status over time",
+      "title": "Recent driver reports",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -174,10 +263,10 @@
       },
       "description": "",
       "gridPos": {
-        "h": 20,
-        "w": 12,
-        "x": 12,
-        "y": 4
+        "h": 11,
+        "w": 24,
+        "x": 0,
+        "y": 22
       },
       "targets": [
         {
@@ -188,14 +277,146 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT event_time, status, speed_kmh, heading_deg, zone_id, trip_id, lat, lon\nFROM hailpath.driver_positions\nWHERE driver_id = '${driver_id}'\n  AND $__timeFilter(event_time)\nORDER BY event_time DESC\nLIMIT 15\n",
+          "rawSql": "SELECT event_time, status, speed_kmh, heading_deg, zone_id, trip_id, lat, lon\nFROM hailpath.driver_positions\nWHERE driver_id = '${driver_id}'\n  AND $__timeFilter(event_time)\nORDER BY event_time DESC\nLIMIT 8\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
       ],
       "fieldConfig": {
-        "defaults": {},
-        "overrides": []
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "event_time"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Observed at"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "State"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "speed_kmh"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Speed"
+              },
+              {
+                "id": "unit",
+                "value": "velocitykmh"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "heading_deg"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Heading"
+              },
+              {
+                "id": "unit",
+                "value": "degree"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "zone_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Zone"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "trip_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Trip"
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open trip",
+                    "url": "/d/hailpath-trip?var-trip_id=${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lat"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Latitude"
+              },
+              {
+                "id": "decimals",
+                "value": 4
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lon"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Longitude"
+              },
+              {
+                "id": "decimals",
+                "value": 4
+              }
+            ]
+          }
+        ]
       },
       "options": {}
     },
@@ -210,9 +431,9 @@
       "description": "Straight from the device, as reported.",
       "gridPos": {
         "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 24
+        "w": 9,
+        "x": 15,
+        "y": 5
       },
       "targets": [
         {
@@ -261,10 +482,10 @@
       },
       "description": "Ticks spent on a trip out of ticks spent online. A share, so it is drawn as one - 0.42 is 42% of this driver's shift. h-bootstrap writes driver positions only along trip paths and only as on_trip, so the history has no idle telemetry and this reads 100% across the seeded window, then drops to the live figure. The cliff is the seam between seeded and live, not a collapse in efficiency.",
       "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 24
+        "h": 9,
+        "w": 9,
+        "x": 15,
+        "y": 13
       },
       "targets": [
         {

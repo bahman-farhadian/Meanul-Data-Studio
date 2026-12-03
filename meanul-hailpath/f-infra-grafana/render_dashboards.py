@@ -174,6 +174,36 @@ def by_name(colours: dict[str, str]) -> list[dict]:
     ]
 
 
+def outcome_overrides() -> list[dict]:
+    return [
+        {
+            "matcher": {"id": "byRegexp", "options": f"/^(?:events )?{name}$/"},
+            "properties": [
+                {"id": "displayName", "value": name.replace("_", " ").capitalize()},
+                {"id": "color", "value": {"mode": "fixed", "fixedColor": color}},
+            ],
+        }
+        for name, color in OUTCOME_COLOURS.items()
+    ]
+
+
+def field_overrides(columns: dict[str, dict], *, empty: str = "—") -> dict:
+    return {
+        "defaults": {"noValue": empty},
+        "overrides": [
+            {
+                "matcher": {"id": "byName", "options": column},
+                "properties": [{"id": key, "value": value} for key, value in settings.items()],
+            }
+            for column, settings in columns.items()
+        ],
+    }
+
+
+def link(label: str, dashboard: str, variable: str) -> list[dict]:
+    return [{"title": label, "url": f"/d/{dashboard}?var-{variable}=${{__value.raw}}"}]
+
+
 STACKED_BARS = {
     "drawStyle": "bars",
     "fillOpacity": 80,
@@ -285,10 +315,7 @@ WHERE status = '{status}' AND event_time >= now() - INTERVAL 2 MINUTE
 LIVE_OPS = dashboard(
     uid="hailpath-live-ops",
     title="Hailpath / Live operations",
-    description=(
-        "What is happening now: open trips, ingest, last driver positions, "
-        "warehouse freshness. ClickHouse only."
-    ),
+    description="Watch current rides, locate the fleet, and spot delayed warehouse updates.",
     tags=["hailpath", "live"],
     time_from="now-15m",
     refresh="30s",
@@ -300,20 +327,21 @@ LIVE_OPS = dashboard(
             "Open trips by last status",
             "stat",
             f"""
-SELECT status, count() AS trips
-FROM hailpath.trip_last_status FINAL
-WHERE status IN ({OPEN_STATUSES})
-GROUP BY status
+SELECT replaceAll(toString(status), '_', ' ') AS status, trips
+FROM (
+    SELECT status, count() AS trips
+    FROM hailpath.trip_last_status FINAL
+    WHERE status IN ({OPEN_STATUSES})
+    GROUP BY status
+)
+ORDER BY status
 """,
-            0, 0, 16, 6,
-            description=(
-                "Open trips by last status from trip_last_status, one row "
-                "per trip. Not a fold of six hours of trip_events."
-            ),
+            0, 0, 16, 5,
+            description="One count per open trip stage from the latest warehouse state.",
             extra={
                 "options": {
-                    "reduceOptions": {"calcs": ["lastNotNull"], "fields": "/.*/", "values": True},
-                    "colorMode": "background",
+                    "reduceOptions": {"calcs": ["lastNotNull"], "fields": "trips", "values": True},
+                    "colorMode": "none",
                     "graphMode": "none",
                     "justifyMode": "auto",
                     "orientation": "auto",
@@ -323,14 +351,14 @@ GROUP BY status
         ),
         panel(
             2,
-            "trip_events lag (seconds behind now)",
+            "Trip lag",
             "stat",
             """
 SELECT dateDiff('second', maxOrNull(event_time), now()) AS lag_s
 FROM hailpath.trip_events
 """,
-            16, 0, 8, 3,
-            description="Seconds behind now of the newest trip_events row.",
+            16, 0, 4, 5,
+            description="Seconds since the newest warehouse trip event. Red at two minutes.",
             extra={
                 "fieldConfig": {
                     "defaults": {
@@ -350,14 +378,14 @@ FROM hailpath.trip_events
         ),
         panel(
             3,
-            "driver last-known lag (seconds behind now)",
+            "Fleet lag",
             "stat",
             """
 SELECT dateDiff('second', maxOrNull(event_time), now()) AS lag_s
 FROM hailpath.driver_last_known
 """,
-            16, 3, 8, 3,
-            description="Seconds behind now of the fleet last-known table.",
+            20, 0, 4, 5,
+            description="Seconds since the newest warehouse position. Red at two minutes.",
             extra={
                 "fieldConfig": {
                     "defaults": {
@@ -388,12 +416,10 @@ WHERE $__timeFilter(event_time)
 GROUP BY time
 ORDER BY time
 """,
-            0, 6, 12, 8,
+            0, 33, 12, 8,
             timeseries=True,
             description=(
-                "Status changes reaching the warehouse, per bucket. A flat "
-                "zero here with services up means the sink stopped, not that "
-                "nobody is riding."
+                "Trip events reaching the warehouse per minute. Compare with trip event age during quiet periods."
             ),
             extra=line("short", legend=False),
         ),
@@ -410,7 +436,7 @@ WHERE $__timeFilter(event_time)
 GROUP BY time
 ORDER BY time
 """,
-            12, 6, 12, 8,
+            12, 33, 12, 8,
             timeseries=True,
             description=(
                 "The heaviest stream in the stack, and the first place a "
@@ -420,30 +446,28 @@ ORDER BY time
         ),
         panel(
             6,
-            "Completes / no-driver / cancels",
+            "Trip outcomes per minute",
             "timeseries",
             """
 SELECT
     $__timeInterval(event_time) AS time,
     status,
     count() AS events
-FROM hailpath.trip_events
+FROM hailpath.trip_events FINAL
 WHERE $__timeFilter(event_time)
   AND status IN ('completed', 'no_driver_found', 'cancelled_by_passenger', 'cancelled_by_driver')
 GROUP BY time, status
 ORDER BY time
 """,
-            0, 14, 24, 8,
+            17, 12, 7, 10,
             timeseries=True,
             description=(
-                "Every ending, live. The same four outcomes the Marketplace "
-                "dashboard charts hourly, in the same colours - this one is "
-                "for watching a deploy, that one for judging a day."
+                "Counts completed trips, unmatched requests, and cancellations in the selected window."
             ),
             extra={
                 "fieldConfig": {
                     "defaults": {"unit": "short", "custom": STACKED_BARS},
-                    "overrides": by_name(OUTCOME_COLOURS),
+                    "overrides": outcome_overrides(),
                 },
                 "options": {
                     "legend": {"showLegend": True, "displayMode": "list", "placement": "bottom"},
@@ -456,8 +480,8 @@ ORDER BY time
             "Last driver positions",
             "geomap",
             [target(FLEET_MAP_SQL.format(status=status), ref=ref) for ref, status, *_ in FLEET_MAP_STATES],
-            0, 22, 14, 20,
-            description="One point per online driver with telemetry from the last two minutes.",
+            0, 5, 17, 17,
+            description="One point per online driver with telemetry from the last two minutes. Use the legend to read fleet state.",
             extra={"options": geomap_options(*(
                 point_layer(label, color, size, opacity, ref=ref)
                 for ref, _, label, color, size, opacity in FLEET_MAP_STATES
@@ -480,23 +504,37 @@ SELECT
 FROM hailpath.trip_last_status FINAL
 WHERE status = 'in_progress'
 ORDER BY event_time DESC
-LIMIT 15
+LIMIT 8
 """,
-            14, 22, 10, 20,
-            description="Open in-progress trips from trip_last_status, not a 6-hour trip_events fold.",
+            0, 22, 24, 11,
+            description="Eight active rides with the most recent lifecycle events. Select a trip or driver to inspect it.",
+            extra={"fieldConfig": field_overrides({
+                "trip_id": {"displayName": "Trip", "links": link("Open trip", "hailpath-trip", "trip_id")},
+                "driver_id": {"displayName": "Driver", "links": link("Open driver", "hailpath-driver", "driver_id")},
+                "rider_id": {"displayName": "Rider"},
+                "pickup_zone": {"displayName": "Pickup zone"},
+                "dropoff_zone": {"displayName": "Drop-off zone"},
+                "predicted_s": {"displayName": "Predicted ride", "unit": "s"},
+                "fare_estimate": {"displayName": "Fare estimate", "unit": "currencyUSD", "decimals": 2},
+                "last_event": {"displayName": "Last event"},
+            })},
         ),
         panel(
             9,
-            "Fleet last status",
+            "Drivers by last status",
             "table",
             """
 SELECT status, count() AS drivers
 FROM hailpath.driver_last_known FINAL
 GROUP BY status
-LIMIT 5
+LIMIT 4
 """,
-            0, 42, 24, 8,
-            description="Fleet mix from driver_last_known FINAL. One row per driver.",
+            17, 5, 7, 7,
+            description="One row per fleet state from the latest recorded position.",
+            extra={"fieldConfig": field_overrides({
+                "status": {"displayName": "Fleet state"},
+                "drivers": {"displayName": "Drivers", "unit": "short", "decimals": 0},
+            })},
         ),
     ],
 )
@@ -508,7 +546,7 @@ LIMIT 5
 DRIVER = dashboard(
     uid="hailpath-driver",
     title="Hailpath / Driver inspector",
-    description="Lookup one driver_id: trail, status, speed, utilization.",
+    description="Inspect one driver's last reported state, observed path, speed, and busy time.",
     tags=["hailpath", "live", "driver"],
     time_from="now-3h",
     refresh="10s",
@@ -524,19 +562,33 @@ DRIVER = dashboard(
     panels=[
         panel(
             1,
-            "Latest position",
+            "Latest driver report",
             "stat",
             """
 SELECT
-    status,
+    if(event_time < now() - INTERVAL 2 MINUTE, 'Stale', toString(status)) AS status,
     lat,
     lon,
     speed_kmh,
-    trip_id
+    trip_id,
+    dateDiff('second', event_time, now()) AS age_s
 FROM hailpath.driver_last_known FINAL
 WHERE driver_id = '${driver_id}'
 """,
-            0, 0, 24, 4,
+            0, 0, 24, 5,
+            description="The latest position state is labelled stale after two minutes without a new report.",
+            extra={
+                "options": {
+                    "reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^(status|speed_kmh|trip_id|age_s)$/"},
+                    "colorMode": "none", "graphMode": "none",
+                },
+                "fieldConfig": field_overrides({
+                    "status": {"displayName": "Reported state"},
+                    "speed_kmh": {"displayName": "Reported speed", "unit": "velocitykmh", "decimals": 1},
+                    "trip_id": {"displayName": "Trip", "unit": "none", "links": link("Open trip", "hailpath-trip", "trip_id")},
+                    "age_s": {"displayName": "Report age", "unit": "s", "decimals": 0},
+                }, empty="No report"),
+            },
         ),
         panel(
             2,
@@ -549,12 +601,13 @@ WHERE driver_id = '${driver_id}'
   AND $__timeFilter(event_time)
 ORDER BY event_time
 """,
-            0, 4, 12, 20,
+            0, 5, 15, 17,
+            description="Driver positions within the selected time range. Gaps remain unconnected.",
             extra={"options": geomap_options(point_layer("Driver samples", "#0b658f", 3, 0.82), fit=True)},
         ),
         panel(
             3,
-            "Status over time",
+            "Recent driver reports",
             "table",
             """
 SELECT event_time, status, speed_kmh, heading_deg, zone_id, trip_id, lat, lon
@@ -562,9 +615,19 @@ FROM hailpath.driver_positions
 WHERE driver_id = '${driver_id}'
   AND $__timeFilter(event_time)
 ORDER BY event_time DESC
-LIMIT 15
+LIMIT 8
 """,
-            12, 4, 12, 20,
+            0, 22, 24, 11,
+            extra={"fieldConfig": field_overrides({
+                "event_time": {"displayName": "Observed at"},
+                "status": {"displayName": "State"},
+                "speed_kmh": {"displayName": "Speed", "unit": "velocitykmh", "decimals": 1},
+                "heading_deg": {"displayName": "Heading", "unit": "degree"},
+                "zone_id": {"displayName": "Zone"},
+                "trip_id": {"displayName": "Trip", "unit": "none", "links": link("Open trip", "hailpath-trip", "trip_id")},
+                "lat": {"displayName": "Latitude", "decimals": 4},
+                "lon": {"displayName": "Longitude", "decimals": 4},
+            })},
         ),
         panel(
             4,
@@ -577,7 +640,7 @@ WHERE driver_id = '${driver_id}'
   AND $__timeFilter(event_time)
 ORDER BY time
 """,
-            0, 24, 12, 8,
+            15, 5, 9, 8,
             timeseries=True,
             description="Straight from the device, as reported.",
             extra=line("velocitykmh", decimals=1, legend=False),
@@ -599,7 +662,7 @@ FROM (
 GROUP BY hour
 ORDER BY time
 """,
-            12, 24, 12, 8,
+            15, 13, 9, 9,
             timeseries=True,
             description=(
                 "Ticks spent on a trip out of ticks spent online. A share, so "
@@ -623,7 +686,7 @@ ORDER BY time
 TRIP = dashboard(
     uid="hailpath-trip",
     title="Hailpath / Trip inspector",
-    description="Status walk, rider trail, fares for one trip_id.",
+    description="Follow one ride from request to outcome and compare the completed fare and duration with the quote.",
     tags=["hailpath", "live", "trip"],
     time_from="now-6h",
     refresh="10s",
@@ -639,7 +702,7 @@ TRIP = dashboard(
     panels=[
         panel(
             1,
-            "Status walk",
+            "Trip lifecycle",
             "table",
             """
 SELECT
@@ -658,25 +721,43 @@ SELECT
     is_hotspot_trip,
     fare_estimate,
     fare_final
-FROM hailpath.trip_events
+FROM hailpath.trip_events FINAL
 WHERE trip_id = '${trip_id}'
 ORDER BY event_time
 LIMIT 12
 """,
-            0, 0, 24, 17,
+            0, 15, 24, 16,
+            description="Timeline for the selected trip. Fields appear as the trip progresses.",
+            extra={"fieldConfig": field_overrides({
+                "event_time": {"displayName": "Event time", "custom.width": 175},
+                "status": {"displayName": "Stage", "custom.width": 165},
+                "driver_id": {"displayName": "Driver", "custom.width": 75, "unit": "none", "links": link("Open driver", "hailpath-driver", "driver_id")},
+                "rider_id": {"displayName": "Rider", "custom.width": 75},
+                "pickup_zone_id": {"displayName": "Pickup zone", "custom.width": 100},
+                "dropoff_zone_id": {"displayName": "Drop-off zone", "custom.width": 110},
+                "route_km": {"displayName": "Route", "unit": "lengthkm", "decimals": 2, "custom.width": 90},
+                "surge_multiplier": {"displayName": "Surge", "decimals": 2, "custom.width": 75},
+                "predicted_duration_s": {"custom.hidden": True},
+                "actual_duration_s": {"custom.hidden": True},
+                "duration_delta_s": {"custom.hidden": True},
+                "hotspot_score": {"custom.hidden": True},
+                "is_hotspot_trip": {"custom.hidden": True},
+                "fare_estimate": {"custom.hidden": True},
+                "fare_final": {"custom.hidden": True},
+            })},
         ),
         panel(
             2,
-            "Rider positions",
+            "Rider GPS trail",
             "geomap",
             """
 SELECT event_time, lat, lon, accuracy_m, zone_id
-FROM hailpath.rider_positions
+FROM hailpath.rider_positions FINAL
 WHERE trip_id = '${trip_id}'
 ORDER BY event_time
 """,
-            0, 17, 12, 10,
-            description="Observed rider samples connected in time order for the selected trip.",
+            0, 0, 15, 15,
+            description="The trail appears after the rider's first GPS sample. It connects observed points in time order.",
             extra={"options": geomap_options(
                 point_layer("Observed trip path", "#0b658f", 3, 0.92, route=True),
                 point_layer("Rider samples", "#0b658f", 2, 0.65),
@@ -685,22 +766,37 @@ ORDER BY event_time
         ),
         panel(
             3,
-            "Predicted vs actual duration (completed row)",
+            "Completed ride summary",
             "stat",
             """
 SELECT
-    predicted_duration_s,
-    actual_duration_s,
-    duration_delta_s,
-    fare_estimate,
-    fare_final
-FROM hailpath.trip_events
+    if(count() > 0, 'Completed', 'No completed ride') AS ride_state,
+    argMaxOrNull(predicted_duration_s, event_time) AS predicted_duration_s,
+    argMaxOrNull(actual_duration_s, event_time) AS actual_duration_s,
+    argMaxOrNull(duration_delta_s, event_time) AS duration_delta_s,
+    argMaxOrNull(fare_estimate, event_time) AS fare_estimate,
+    argMaxOrNull(fare_final, event_time) AS fare_final
+FROM hailpath.trip_events FINAL
 WHERE trip_id = '${trip_id}'
   AND status = 'completed'
-ORDER BY event_time DESC
-LIMIT 1
 """,
-            12, 17, 12, 10,
+            15, 0, 9, 15,
+            description="Duration difference is actual minus predicted. Values appear after completion.",
+            extra={
+                "options": {
+                    "reduceOptions": {"calcs": ["lastNotNull"], "fields": "/.*/", "values": False},
+                    "colorMode": "none", "graphMode": "none", "orientation": "horizontal",
+                    "text": {"titleSize": 14, "valueSize": 24},
+                },
+                "fieldConfig": field_overrides({
+                    "ride_state": {"displayName": "Summary status"},
+                    "predicted_duration_s": {"displayName": "Predicted duration", "unit": "suffix: s", "decimals": 0},
+                    "actual_duration_s": {"displayName": "Actual duration", "unit": "suffix: s", "decimals": 0},
+                    "duration_delta_s": {"displayName": "Duration difference", "unit": "suffix: s", "decimals": 0},
+                    "fare_estimate": {"displayName": "Fare estimate", "unit": "currencyUSD", "decimals": 2},
+                    "fare_final": {"displayName": "Final fare", "unit": "currencyUSD", "decimals": 2},
+                }),
+            },
         ),
     ],
 )

@@ -104,7 +104,7 @@ FIELDS = {
         "time congestion_factor", "time speed_samples segments_updated",
     ],
     "driver": [
-        "status lat lon", "event_time lat lon status", "event_time status zone_id lat lon",
+        "status lat lon age_s", "event_time lat lon status", "event_time status zone_id lat lon",
         "time", "time utilization",
     ],
     "history": [
@@ -128,7 +128,7 @@ FIELDS = {
     ],
     "trip": [
         "event_time status rider_id pickup_zone_id dropoff_zone_id",
-        "event_time lat lon zone_id", "predicted_duration_s actual_duration_s duration_delta_s fare_final",
+        "event_time lat lon zone_id", "ride_state",
     ],
 }
 # Nullable fields still have to exist in the result schema.
@@ -143,7 +143,7 @@ NULLABLE = {
         "surge_multiplier hotspot_score is_hotspot_trip fare_estimate fare_final"
     ),
     ("trip", 2): "accuracy_m",
-    ("trip", 3): "fare_estimate",
+    ("trip", 3): "predicted_duration_s actual_duration_s duration_delta_s fare_final fare_estimate",
 }
 QUIET = {
     "city": {2, 3, 4, 5},

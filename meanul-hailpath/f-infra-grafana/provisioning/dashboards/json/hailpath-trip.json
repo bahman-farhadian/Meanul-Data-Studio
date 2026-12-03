@@ -1,7 +1,7 @@
 {
   "uid": "hailpath-trip",
   "title": "Hailpath / Trip inspector",
-  "description": "Status walk, rider trail, fares for one trip_id.",
+  "description": "Follow one ride from request to outcome and compare the completed fare and duration with the quote.",
   "tags": [
     "hailpath",
     "live",
@@ -49,16 +49,291 @@
   "panels": [
     {
       "id": 1,
-      "title": "Status walk",
+      "title": "Trip lifecycle",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "",
+      "description": "Timeline for the selected trip. Fields appear as the trip progresses.",
       "gridPos": {
-        "h": 17,
+        "h": 16,
         "w": 24,
+        "x": 0,
+        "y": 15
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "hailpath-clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n    event_time,\n    status,\n    driver_id,\n    rider_id,\n    pickup_zone_id,\n    dropoff_zone_id,\n    route_km,\n    predicted_duration_s,\n    actual_duration_s,\n    duration_delta_s,\n    surge_multiplier,\n    hotspot_score,\n    is_hotspot_trip,\n    fare_estimate,\n    fare_final\nFROM hailpath.trip_events FINAL\nWHERE trip_id = '${trip_id}'\nORDER BY event_time\nLIMIT 12\n",
+          "refId": "A",
+          "pluginVersion": "4.23.5"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "event_time"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Event time"
+              },
+              {
+                "id": "custom.width",
+                "value": 175
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Stage"
+              },
+              {
+                "id": "custom.width",
+                "value": 165
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "driver_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Driver"
+              },
+              {
+                "id": "custom.width",
+                "value": 75
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open driver",
+                    "url": "/d/hailpath-driver?var-driver_id=${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rider_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Rider"
+              },
+              {
+                "id": "custom.width",
+                "value": 75
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pickup_zone_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Pickup zone"
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "dropoff_zone_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Drop-off zone"
+              },
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "route_km"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Route"
+              },
+              {
+                "id": "unit",
+                "value": "lengthkm"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "surge_multiplier"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Surge"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 75
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "predicted_duration_s"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "actual_duration_s"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "duration_delta_s"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "hotspot_score"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "is_hotspot_trip"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fare_estimate"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fare_final"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {}
+    },
+    {
+      "id": 2,
+      "title": "Rider GPS trail",
+      "type": "geomap",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "hailpath-clickhouse"
+      },
+      "description": "The trail appears after the rider's first GPS sample. It connects observed points in time order.",
+      "gridPos": {
+        "h": 15,
+        "w": 15,
         "x": 0,
         "y": 0
       },
@@ -71,42 +346,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT\n    event_time,\n    status,\n    driver_id,\n    rider_id,\n    pickup_zone_id,\n    dropoff_zone_id,\n    route_km,\n    predicted_duration_s,\n    actual_duration_s,\n    duration_delta_s,\n    surge_multiplier,\n    hotspot_score,\n    is_hotspot_trip,\n    fare_estimate,\n    fare_final\nFROM hailpath.trip_events\nWHERE trip_id = '${trip_id}'\nORDER BY event_time\nLIMIT 12\n",
-          "refId": "A",
-          "pluginVersion": "4.23.5"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": []
-      },
-      "options": {}
-    },
-    {
-      "id": 2,
-      "title": "Rider positions",
-      "type": "geomap",
-      "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "hailpath-clickhouse"
-      },
-      "description": "Observed rider samples connected in time order for the selected trip.",
-      "gridPos": {
-        "h": 10,
-        "w": 12,
-        "x": 0,
-        "y": 17
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "grafana-clickhouse-datasource",
-            "uid": "hailpath-clickhouse"
-          },
-          "editorType": "sql",
-          "format": 1,
-          "queryType": "table",
-          "rawSql": "SELECT event_time, lat, lon, accuracy_m, zone_id\nFROM hailpath.rider_positions\nWHERE trip_id = '${trip_id}'\nORDER BY event_time\n",
+          "rawSql": "SELECT event_time, lat, lon, accuracy_m, zone_id\nFROM hailpath.rider_positions FINAL\nWHERE trip_id = '${trip_id}'\nORDER BY event_time\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
@@ -187,18 +427,18 @@
     },
     {
       "id": 3,
-      "title": "Predicted vs actual duration (completed row)",
+      "title": "Completed ride summary",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "",
+      "description": "Duration difference is actual minus predicted. Values appear after completion.",
       "gridPos": {
-        "h": 10,
-        "w": 12,
-        "x": 12,
-        "y": 17
+        "h": 15,
+        "w": 9,
+        "x": 15,
+        "y": 0
       },
       "targets": [
         {
@@ -209,16 +449,146 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT\n    predicted_duration_s,\n    actual_duration_s,\n    duration_delta_s,\n    fare_estimate,\n    fare_final\nFROM hailpath.trip_events\nWHERE trip_id = '${trip_id}'\n  AND status = 'completed'\nORDER BY event_time DESC\nLIMIT 1\n",
+          "rawSql": "SELECT\n    if(count() > 0, 'Completed', 'No completed ride') AS ride_state,\n    argMaxOrNull(predicted_duration_s, event_time) AS predicted_duration_s,\n    argMaxOrNull(actual_duration_s, event_time) AS actual_duration_s,\n    argMaxOrNull(duration_delta_s, event_time) AS duration_delta_s,\n    argMaxOrNull(fare_estimate, event_time) AS fare_estimate,\n    argMaxOrNull(fare_final, event_time) AS fare_final\nFROM hailpath.trip_events FINAL\nWHERE trip_id = '${trip_id}'\n  AND status = 'completed'\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
       ],
       "fieldConfig": {
-        "defaults": {},
-        "overrides": []
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ride_state"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Summary status"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "predicted_duration_s"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Predicted duration"
+              },
+              {
+                "id": "unit",
+                "value": "suffix: s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "actual_duration_s"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Actual duration"
+              },
+              {
+                "id": "unit",
+                "value": "suffix: s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "duration_delta_s"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Duration difference"
+              },
+              {
+                "id": "unit",
+                "value": "suffix: s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fare_estimate"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Fare estimate"
+              },
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fare_final"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Final fare"
+              },
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          }
+        ]
       },
-      "options": {}
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "orientation": "horizontal",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 24
+        }
+      }
     }
   ],
   "links": [

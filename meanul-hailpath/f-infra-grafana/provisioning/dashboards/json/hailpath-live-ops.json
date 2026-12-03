@@ -1,7 +1,7 @@
 {
   "uid": "hailpath-live-ops",
   "title": "Hailpath / Live operations",
-  "description": "What is happening now: open trips, ingest, last driver positions, warehouse freshness. ClickHouse only.",
+  "description": "Watch current rides, locate the fleet, and spot delayed warehouse updates.",
   "tags": [
     "hailpath",
     "live"
@@ -33,9 +33,9 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Open trips by last status from trip_last_status, one row per trip. Not a fold of six hours of trip_events.",
+      "description": "One count per open trip stage from the latest warehouse state.",
       "gridPos": {
-        "h": 6,
+        "h": 5,
         "w": 16,
         "x": 0,
         "y": 0
@@ -49,7 +49,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT status, count() AS trips\nFROM hailpath.trip_last_status FINAL\nWHERE status IN ('requested', 'matched', 'accepted', 'en_route_pickup', 'arrived', 'in_progress')\nGROUP BY status\n",
+          "rawSql": "SELECT replaceAll(toString(status), '_', ' ') AS status, trips\nFROM (\n    SELECT status, count() AS trips\n    FROM hailpath.trip_last_status FINAL\n    WHERE status IN ('requested', 'matched', 'accepted', 'en_route_pickup', 'arrived', 'in_progress')\n    GROUP BY status\n)\nORDER BY status\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
@@ -63,10 +63,10 @@
           "calcs": [
             "lastNotNull"
           ],
-          "fields": "/.*/",
+          "fields": "trips",
           "values": true
         },
-        "colorMode": "background",
+        "colorMode": "none",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
@@ -75,16 +75,16 @@
     },
     {
       "id": 2,
-      "title": "trip_events lag (seconds behind now)",
+      "title": "Trip lag",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Seconds behind now of the newest trip_events row.",
+      "description": "Seconds since the newest warehouse trip event. Red at two minutes.",
       "gridPos": {
-        "h": 3,
-        "w": 8,
+        "h": 5,
+        "w": 4,
         "x": 16,
         "y": 0
       },
@@ -129,18 +129,18 @@
     },
     {
       "id": 3,
-      "title": "driver last-known lag (seconds behind now)",
+      "title": "Fleet lag",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Seconds behind now of the fleet last-known table.",
+      "description": "Seconds since the newest warehouse position. Red at two minutes.",
       "gridPos": {
-        "h": 3,
-        "w": 8,
-        "x": 16,
-        "y": 3
+        "h": 5,
+        "w": 4,
+        "x": 20,
+        "y": 0
       },
       "targets": [
         {
@@ -189,12 +189,12 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Status changes reaching the warehouse, per bucket. A flat zero here with services up means the sink stopped, not that nobody is riding.",
+      "description": "Trip events reaching the warehouse per minute. Compare with trip event age during quiet periods.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 6
+        "y": 33
       },
       "targets": [
         {
@@ -245,7 +245,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 6
+        "y": 33
       },
       "targets": [
         {
@@ -285,18 +285,18 @@
     },
     {
       "id": 6,
-      "title": "Completes / no-driver / cancels",
+      "title": "Trip outcomes per minute",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Every ending, live. The same four outcomes the Marketplace dashboard charts hourly, in the same colours - this one is for watching a deploy, that one for judging a day.",
+      "description": "Counts completed trips, unmatched requests, and cancellations in the selected window.",
       "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 14
+        "h": 10,
+        "w": 7,
+        "x": 17,
+        "y": 12
       },
       "targets": [
         {
@@ -307,7 +307,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT\n    $__timeInterval(event_time) AS time,\n    status,\n    count() AS events\nFROM hailpath.trip_events\nWHERE $__timeFilter(event_time)\n  AND status IN ('completed', 'no_driver_found', 'cancelled_by_passenger', 'cancelled_by_driver')\nGROUP BY time, status\nORDER BY time\n",
+          "rawSql": "SELECT\n    $__timeInterval(event_time) AS time,\n    status,\n    count() AS events\nFROM hailpath.trip_events FINAL\nWHERE $__timeFilter(event_time)\n  AND status IN ('completed', 'no_driver_found', 'cancelled_by_passenger', 'cancelled_by_driver')\nGROUP BY time, status\nORDER BY time\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
@@ -328,10 +328,14 @@
         "overrides": [
           {
             "matcher": {
-              "id": "byName",
-              "options": "completed"
+              "id": "byRegexp",
+              "options": "/^(?:events )?completed$/"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Completed"
+              },
               {
                 "id": "color",
                 "value": {
@@ -343,10 +347,14 @@
           },
           {
             "matcher": {
-              "id": "byName",
-              "options": "cancelled_by_passenger"
+              "id": "byRegexp",
+              "options": "/^(?:events )?cancelled_by_passenger$/"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Cancelled by passenger"
+              },
               {
                 "id": "color",
                 "value": {
@@ -358,10 +366,14 @@
           },
           {
             "matcher": {
-              "id": "byName",
-              "options": "cancelled_by_driver"
+              "id": "byRegexp",
+              "options": "/^(?:events )?cancelled_by_driver$/"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Cancelled by driver"
+              },
               {
                 "id": "color",
                 "value": {
@@ -373,10 +385,14 @@
           },
           {
             "matcher": {
-              "id": "byName",
-              "options": "no_driver_found"
+              "id": "byRegexp",
+              "options": "/^(?:events )?no_driver_found$/"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "No driver found"
+              },
               {
                 "id": "color",
                 "value": {
@@ -408,12 +424,12 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "One point per online driver with telemetry from the last two minutes.",
+      "description": "One point per online driver with telemetry from the last two minutes. Use the legend to read fleet state.",
       "gridPos": {
-        "h": 20,
-        "w": 14,
+        "h": 17,
+        "w": 17,
         "x": 0,
-        "y": 22
+        "y": 5
       },
       "targets": [
         {
@@ -574,11 +590,11 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Open in-progress trips from trip_last_status, not a 6-hour trip_events fold.",
+      "description": "Eight active rides with the most recent lifecycle events. Select a trip or driver to inspect it.",
       "gridPos": {
-        "h": 20,
-        "w": 10,
-        "x": 14,
+        "h": 11,
+        "w": 24,
+        "x": 0,
         "y": 22
       },
       "targets": [
@@ -590,31 +606,160 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT\n    trip_id,\n    driver_id,\n    rider_id,\n    pickup_zone_id AS pickup_zone,\n    dropoff_zone_id AS dropoff_zone,\n    predicted_duration_s AS predicted_s,\n    fare_estimate,\n    event_time AS last_event\nFROM hailpath.trip_last_status FINAL\nWHERE status = 'in_progress'\nORDER BY event_time DESC\nLIMIT 15\n",
+          "rawSql": "SELECT\n    trip_id,\n    driver_id,\n    rider_id,\n    pickup_zone_id AS pickup_zone,\n    dropoff_zone_id AS dropoff_zone,\n    predicted_duration_s AS predicted_s,\n    fare_estimate,\n    event_time AS last_event\nFROM hailpath.trip_last_status FINAL\nWHERE status = 'in_progress'\nORDER BY event_time DESC\nLIMIT 8\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
       ],
       "fieldConfig": {
-        "defaults": {},
-        "overrides": []
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "trip_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Trip"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open trip",
+                    "url": "/d/hailpath-trip?var-trip_id=${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "driver_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Driver"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open driver",
+                    "url": "/d/hailpath-driver?var-driver_id=${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rider_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Rider"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pickup_zone"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Pickup zone"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "dropoff_zone"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Drop-off zone"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "predicted_s"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Predicted ride"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fare_estimate"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Fare estimate"
+              },
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_event"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Last event"
+              }
+            ]
+          }
+        ]
       },
       "options": {}
     },
     {
       "id": 9,
-      "title": "Fleet last status",
+      "title": "Drivers by last status",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Fleet mix from driver_last_known FINAL. One row per driver.",
+      "description": "One row per fleet state from the latest recorded position.",
       "gridPos": {
-        "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 42
+        "h": 7,
+        "w": 7,
+        "x": 17,
+        "y": 5
       },
       "targets": [
         {
@@ -625,14 +770,49 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT status, count() AS drivers\nFROM hailpath.driver_last_known FINAL\nGROUP BY status\nLIMIT 5\n",
+          "rawSql": "SELECT status, count() AS drivers\nFROM hailpath.driver_last_known FINAL\nGROUP BY status\nLIMIT 4\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
       ],
       "fieldConfig": {
-        "defaults": {},
-        "overrides": []
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Fleet state"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "drivers"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Drivers"
+              },
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
       },
       "options": {}
     }
