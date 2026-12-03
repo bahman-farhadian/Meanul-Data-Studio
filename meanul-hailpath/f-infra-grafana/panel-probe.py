@@ -149,10 +149,11 @@ QUIET = {
     "city": {2, 3, 4, 5},
     "driver": {1, 2, 3, 4, 5},
     "history": {9, 10},
-    "live-ops": {1, 5, 6, 8},
+    "live-ops": {1, 5, 6, 7, 8},
     "marketplace": {7, 8, 10, 11, 12, 14},
     "trip": {1, 2, 3},
 }
+PANEL_REFS = {("live-ops", 7): "ABC"}
 
 
 def checks(dashboard: str, panel_id: int, fields: str) -> list[tuple[str, str]]:
@@ -185,9 +186,10 @@ def main() -> int:
         "SELECT '=== every provisioned panel, run against this warehouse ===' AS section FORMAT TSVRaw;"
     ]
     expected = {
-        (f"hailpath-{dash}", panel_id, "A"): (dash, fields)
+        (f"hailpath-{dash}", panel_id, ref): (dash, fields)
         for dash, panels in FIELDS.items()
         for panel_id, fields in enumerate(panels, start=1)
+        for ref in PANEL_REFS.get((dash, panel_id), "A")
     }
     seen = set()
     for path in files:

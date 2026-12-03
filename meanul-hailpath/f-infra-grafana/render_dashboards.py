@@ -9,7 +9,6 @@ validates the written files, not this module.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 DS = {"type": "grafana-clickhouse-datasource", "uid": "hailpath-clickhouse"}
@@ -18,70 +17,39 @@ ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "provisioning" / "dashboards" / "json"
 
 
-def _tiles_xyz_url() -> str:
-    """Browser loads tiles from the published host port. HAProxy /tiles/ is gone."""
-    port = os.environ.get("PROXY_TILES_PORT", "")
-    env = ROOT.parent / ".env"
-    if not port and env.is_file():
-        for line in env.read_text().splitlines():
-            if line.startswith("PROXY_TILES_PORT="):
-                port = line.split("=", 1)[1].strip()
-                break
-    port = port or "8080"
-    return f"http://127.0.0.1:{port}/styles/hailpath/{{z}}/{{x}}/{{y}}@2x.png"
+COORDINATES = {"mode": "coords", "latitude": "lat", "longitude": "lon"}
 
 
-# LION raster from hailpath-tiles.
-LOCAL_XYZ = {
-    "type": "xyz",
-    "name": "Hailpath LION",
-    "config": {
-        "url": _tiles_xyz_url(),
-        "attribution": "NYC Department of City Planning (LION)",
-        "minZoom": 10,
-        "maxZoom": 14,
-    },
-}
+def point_layer(name: str, color: str, size: int, opacity: float, *, ref: str = "", route: bool = False) -> dict:
+    style = {"size": {"fixed": size}, "color": {"fixed": color}, "opacity": opacity}
+    if not route:
+        style["symbol"] = {"mode": "fixed", "fixed": "img/icons/marker/circle.svg"}
+    layer = {
+        "type": "route" if route else "markers",
+        "name": name,
+        "config": {"style": style},
+        "location": COORDINATES,
+        "tooltip": not route,
+    }
+    if ref:
+        layer["filterData"] = {"id": "byRefId", "options": ref}
+    return layer
 
 
-def geomap_options(layer_name: str, *, lat: float = 40.75, lon: float = -73.98, zoom: int = 11) -> dict:
+def geomap_options(*layers: dict, fit: bool = False) -> dict:
+    view = {"id": "coords", "lat": 40.72, "lon": -73.94, "zoom": 11}
+    if fit:
+        view.update(id="fit", allLayers=True, zoom=14, padding=12)
     return {
-        "view": {
-            "allLayers": True,
-            "id": "coords",
-            "lat": lat,
-            "lon": lon,
-            "zoom": zoom,
-        },
+        "view": view,
         "controls": {
             "showZoom": True,
-            "mouseWheelZoom": True,
+            "mouseWheelZoom": False,
             "showAttribution": True,
+            "showScale": True,
         },
-        "basemap": LOCAL_XYZ,
-        "layers": [
-            {
-                "type": "markers",
-                "name": layer_name,
-                "config": {
-                    "style": {
-                        "size": {"fixed": 7, "min": 3, "max": 12},
-                        "color": {"fixed": "dark-green"},
-                        "opacity": 0.9,
-                        "symbol": {
-                            "mode": "fixed",
-                            "fixed": "img/icons/marker/circle.svg",
-                        },
-                    }
-                },
-                "location": {
-                    "mode": "coords",
-                    "latitude": "lat",
-                    "longitude": "lon",
-                },
-                "tooltip": True,
-            }
-        ],
+        "basemap": {"type": "default", "name": "Hailpath LION", "config": {}},
+        "layers": list(layers),
     }
 
 # ClickHouse plugin: format 0 = time series, 1 = table (stat/table/geomap).
@@ -104,7 +72,7 @@ def panel(
     pid: int,
     title: str,
     ptype: str,
-    sql: str,
+    sql: str | list[dict],
     x: int,
     y: int,
     w: int,
@@ -120,7 +88,7 @@ def panel(
         "datasource": DS,
         "description": description,
         "gridPos": {"h": h, "w": w, "x": x, "y": y},
-        "targets": [target(sql, timeseries=timeseries)],
+        "targets": [target(sql, timeseries=timeseries)] if isinstance(sql, str) else sql,
         "fieldConfig": {"defaults": {}, "overrides": []},
         "options": {},
     }
@@ -303,6 +271,17 @@ OPEN_STATUSES = (
     "'requested', 'matched', 'accepted', 'en_route_pickup', 'arrived', 'in_progress'"
 )
 
+FLEET_MAP_STATES = (
+    ("A", "idle", "Available", "#627887", 2, 0.48),
+    ("B", "en_route_pickup", "Heading to pickup", "#b76a13", 4, 0.9),
+    ("C", "on_trip", "Carrying a rider", "#0b658f", 4, 0.92),
+)
+FLEET_MAP_SQL = """
+SELECT driver_id, lat, lon, status, event_time AS last_seen
+FROM hailpath.driver_last_known FINAL
+WHERE status = '{status}' AND event_time >= now() - INTERVAL 2 MINUTE
+"""
+
 LIVE_OPS = dashboard(
     uid="hailpath-live-ops",
     title="Hailpath / Live operations",
@@ -476,18 +455,13 @@ ORDER BY time
             7,
             "Last driver positions",
             "geomap",
-            """
-SELECT
-    driver_id,
-    lat,
-    lon,
-    status,
-    event_time AS last_seen
-FROM hailpath.driver_last_known FINAL
-""",
+            [target(FLEET_MAP_SQL.format(status=status), ref=ref) for ref, status, *_ in FLEET_MAP_STATES],
             0, 22, 14, 20,
-            description="One last-known point per driver. Idle GPS is not folded from driver_positions.",
-            extra={"options": geomap_options("Drivers")},
+            description="One point per online driver with telemetry from the last two minutes.",
+            extra={"options": geomap_options(*(
+                point_layer(label, color, size, opacity, ref=ref)
+                for ref, _, label, color, size, opacity in FLEET_MAP_STATES
+            ))},
         ),
         panel(
             8,
@@ -576,7 +550,7 @@ WHERE driver_id = '${driver_id}'
 ORDER BY event_time
 """,
             0, 4, 12, 20,
-            extra={"options": geomap_options("Trail")},
+            extra={"options": geomap_options(point_layer("Driver samples", "#0b658f", 3, 0.82), fit=True)},
         ),
         panel(
             3,
@@ -702,7 +676,12 @@ WHERE trip_id = '${trip_id}'
 ORDER BY event_time
 """,
             0, 17, 12, 10,
-            extra={"options": geomap_options("Rider")},
+            description="Observed rider samples connected in time order for the selected trip.",
+            extra={"options": geomap_options(
+                point_layer("Observed trip path", "#0b658f", 3, 0.92, route=True),
+                point_layer("Rider samples", "#0b658f", 2, 0.65),
+                fit=True,
+            )},
         ),
         panel(
             3,

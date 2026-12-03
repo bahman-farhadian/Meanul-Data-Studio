@@ -47,7 +47,7 @@ services:
       CH_PASSWORD: ${CH_READER_PASSWORD:?set the warehouse reader password}
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/json/hailpath-live-ops.json
       # Rasterized LION roads from hailpath-tiles on the published host port.
-      GF_GEOMAP_DEFAULT_BASELAYER_CONFIG: '{"type":"xyz","name":"Hailpath LION","config":{"url":"http://127.0.0.1:${PROXY_TILES_PORT:-8080}/styles/hailpath/{z}/{x}/{y}@2x.png","attribution":"NYC Department of City Planning (LION)","minZoom":10,"maxZoom":14}}'
+      GF_GEOMAP_DEFAULT_BASELAYER_CONFIG: '{"type":"xyz","name":"Hailpath LION","config":{"url":"http://127.0.0.1:${PROXY_TILES_PORT:-8080}/styles/hailpath/{z}/{x}/{y}@2x.png","attribution":"NYC Department of City Planning (LION) and NYC TLC (Taxi Zones)","minZoom":10,"maxZoom":14}}'
     ports:
       - "${PROXY_GRAFANA_PORT:-3000}:3000"
     volumes:

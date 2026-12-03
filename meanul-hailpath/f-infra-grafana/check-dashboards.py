@@ -13,7 +13,6 @@ import json
 import re
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 JSON_DIR = HERE / "provisioning" / "dashboards" / "json"
@@ -353,19 +352,19 @@ def check() -> list[str]:
             if panel.get("type") != "geomap":
                 continue
             basemap = (panel.get("options") or {}).get("basemap") or {}
-            url = urlsplit((basemap.get("config") or {}).get("url") or "")
-            if (
-                basemap.get("type") != "xyz"
-                or url.scheme != "http"
-                or url.hostname != "127.0.0.1"
-                or url.path != "/styles/hailpath/{z}/{x}/{y}@2x.png"
-                or url.query
-                or url.fragment
-            ):
+            if basemap.get("type") != "default" or basemap.get("config"):
                 errors.append(
-                    f"{path.name} panel {panel.get('id')}: geomap must use "
-                    "the local Hailpath XYZ endpoint"
+                    f"{path.name} panel {panel.get('id')}: geomap must inherit the configured Hailpath basemap"
                 )
+
+    provisioned_map = re.search(r"GF_GEOMAP_DEFAULT_BASELAYER_CONFIG: '([^']+)'", compose)
+    try:
+        basemap = json.loads(provisioned_map[1]) if provisioned_map else {}
+    except json.JSONDecodeError:
+        basemap = {}
+    tiles_url = "http://127.0.0.1:${PROXY_TILES_PORT:-8080}/styles/hailpath/{z}/{x}/{y}@2x.png"
+    if basemap.get("type") != "xyz" or (basemap.get("config") or {}).get("url") != tiles_url:
+        errors.append("Grafana's default basemap must use the published local Hailpath XYZ endpoint")
 
     marketplace = JSON_DIR / "hailpath-marketplace.json"
     if not marketplace.is_file():

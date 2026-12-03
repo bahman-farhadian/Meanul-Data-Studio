@@ -408,7 +408,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "One last-known point per driver. Idle GPS is not folded from driver_positions.",
+      "description": "One point per online driver with telemetry from the last two minutes.",
       "gridPos": {
         "h": 20,
         "w": 14,
@@ -424,8 +424,32 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT\n    driver_id,\n    lat,\n    lon,\n    status,\n    event_time AS last_seen\nFROM hailpath.driver_last_known FINAL\n",
+          "rawSql": "SELECT driver_id, lat, lon, status, event_time AS last_seen\nFROM hailpath.driver_last_known FINAL\nWHERE status = 'idle' AND event_time >= now() - INTERVAL 2 MINUTE\n",
           "refId": "A",
+          "pluginVersion": "4.23.5"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "hailpath-clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT driver_id, lat, lon, status, event_time AS last_seen\nFROM hailpath.driver_last_known FINAL\nWHERE status = 'en_route_pickup' AND event_time >= now() - INTERVAL 2 MINUTE\n",
+          "refId": "B",
+          "pluginVersion": "4.23.5"
+        },
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "hailpath-clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT driver_id, lat, lon, status, event_time AS last_seen\nFROM hailpath.driver_last_known FINAL\nWHERE status = 'on_trip' AND event_time >= now() - INTERVAL 2 MINUTE\n",
+          "refId": "C",
           "pluginVersion": "4.23.5"
         }
       ],
@@ -435,40 +459,62 @@
       },
       "options": {
         "view": {
-          "allLayers": true,
           "id": "coords",
-          "lat": 40.75,
-          "lon": -73.98,
+          "lat": 40.72,
+          "lon": -73.94,
           "zoom": 11
         },
         "controls": {
           "showZoom": true,
-          "mouseWheelZoom": true,
-          "showAttribution": true
+          "mouseWheelZoom": false,
+          "showAttribution": true,
+          "showScale": true
         },
         "basemap": {
-          "type": "xyz",
+          "type": "default",
           "name": "Hailpath LION",
-          "config": {
-            "url": "http://127.0.0.1:8080/styles/hailpath/{z}/{x}/{y}@2x.png",
-            "attribution": "NYC Department of City Planning (LION)",
-            "minZoom": 10,
-            "maxZoom": 14
-          }
+          "config": {}
         },
         "layers": [
           {
             "type": "markers",
-            "name": "Drivers",
+            "name": "Available",
             "config": {
               "style": {
                 "size": {
-                  "fixed": 7,
-                  "min": 3,
-                  "max": 12
+                  "fixed": 2
                 },
                 "color": {
-                  "fixed": "dark-green"
+                  "fixed": "#627887"
+                },
+                "opacity": 0.48,
+                "symbol": {
+                  "mode": "fixed",
+                  "fixed": "img/icons/marker/circle.svg"
+                }
+              }
+            },
+            "location": {
+              "mode": "coords",
+              "latitude": "lat",
+              "longitude": "lon"
+            },
+            "tooltip": true,
+            "filterData": {
+              "id": "byRefId",
+              "options": "A"
+            }
+          },
+          {
+            "type": "markers",
+            "name": "Heading to pickup",
+            "config": {
+              "style": {
+                "size": {
+                  "fixed": 4
+                },
+                "color": {
+                  "fixed": "#b76a13"
                 },
                 "opacity": 0.9,
                 "symbol": {
@@ -482,7 +528,40 @@
               "latitude": "lat",
               "longitude": "lon"
             },
-            "tooltip": true
+            "tooltip": true,
+            "filterData": {
+              "id": "byRefId",
+              "options": "B"
+            }
+          },
+          {
+            "type": "markers",
+            "name": "Carrying a rider",
+            "config": {
+              "style": {
+                "size": {
+                  "fixed": 4
+                },
+                "color": {
+                  "fixed": "#0b658f"
+                },
+                "opacity": 0.92,
+                "symbol": {
+                  "mode": "fixed",
+                  "fixed": "img/icons/marker/circle.svg"
+                }
+              }
+            },
+            "location": {
+              "mode": "coords",
+              "latitude": "lat",
+              "longitude": "lon"
+            },
+            "tooltip": true,
+            "filterData": {
+              "id": "byRefId",
+              "options": "C"
+            }
           }
         ]
       }

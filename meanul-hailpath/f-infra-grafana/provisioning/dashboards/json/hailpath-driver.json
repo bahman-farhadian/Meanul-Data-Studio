@@ -117,42 +117,37 @@
       },
       "options": {
         "view": {
+          "id": "fit",
+          "lat": 40.72,
+          "lon": -73.94,
+          "zoom": 14,
           "allLayers": true,
-          "id": "coords",
-          "lat": 40.75,
-          "lon": -73.98,
-          "zoom": 11
+          "padding": 12
         },
         "controls": {
           "showZoom": true,
-          "mouseWheelZoom": true,
-          "showAttribution": true
+          "mouseWheelZoom": false,
+          "showAttribution": true,
+          "showScale": true
         },
         "basemap": {
-          "type": "xyz",
+          "type": "default",
           "name": "Hailpath LION",
-          "config": {
-            "url": "http://127.0.0.1:8080/styles/hailpath/{z}/{x}/{y}@2x.png",
-            "attribution": "NYC Department of City Planning (LION)",
-            "minZoom": 10,
-            "maxZoom": 14
-          }
+          "config": {}
         },
         "layers": [
           {
             "type": "markers",
-            "name": "Trail",
+            "name": "Driver samples",
             "config": {
               "style": {
                 "size": {
-                  "fixed": 7,
-                  "min": 3,
-                  "max": 12
+                  "fixed": 3
                 },
                 "color": {
-                  "fixed": "dark-green"
+                  "fixed": "#0b658f"
                 },
-                "opacity": 0.9,
+                "opacity": 0.82,
                 "symbol": {
                   "mode": "fixed",
                   "fixed": "img/icons/marker/circle.svg"

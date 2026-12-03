@@ -70,7 +70,7 @@ and record the evidence before checking it off. Use the
 
 ## 5. Redesign Grafana after backend acceptance
 
-- [ ] **Review the map inside Grafana.** Inspect the basemap and overlays at
+- [x] **Review the map inside Grafana.** Inspect the basemap and overlays at
   the dashboard's actual viewport and zooms. Verify that streets, routes and
   positions are legible, correctly aligned and responsive on the laptop.
 - [ ] **Redesign the dashboard set around user questions.** Define the audience,

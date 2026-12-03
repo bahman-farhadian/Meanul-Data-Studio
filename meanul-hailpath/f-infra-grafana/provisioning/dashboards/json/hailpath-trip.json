@@ -90,7 +90,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "",
+      "description": "Observed rider samples connected in time order for the selected trip.",
       "gridPos": {
         "h": 10,
         "w": 12,
@@ -117,42 +117,58 @@
       },
       "options": {
         "view": {
+          "id": "fit",
+          "lat": 40.72,
+          "lon": -73.94,
+          "zoom": 14,
           "allLayers": true,
-          "id": "coords",
-          "lat": 40.75,
-          "lon": -73.98,
-          "zoom": 11
+          "padding": 12
         },
         "controls": {
           "showZoom": true,
-          "mouseWheelZoom": true,
-          "showAttribution": true
+          "mouseWheelZoom": false,
+          "showAttribution": true,
+          "showScale": true
         },
         "basemap": {
-          "type": "xyz",
+          "type": "default",
           "name": "Hailpath LION",
-          "config": {
-            "url": "http://127.0.0.1:8080/styles/hailpath/{z}/{x}/{y}@2x.png",
-            "attribution": "NYC Department of City Planning (LION)",
-            "minZoom": 10,
-            "maxZoom": 14
-          }
+          "config": {}
         },
         "layers": [
           {
-            "type": "markers",
-            "name": "Rider",
+            "type": "route",
+            "name": "Observed trip path",
             "config": {
               "style": {
                 "size": {
-                  "fixed": 7,
-                  "min": 3,
-                  "max": 12
+                  "fixed": 3
                 },
                 "color": {
-                  "fixed": "dark-green"
+                  "fixed": "#0b658f"
                 },
-                "opacity": 0.9,
+                "opacity": 0.92
+              }
+            },
+            "location": {
+              "mode": "coords",
+              "latitude": "lat",
+              "longitude": "lon"
+            },
+            "tooltip": false
+          },
+          {
+            "type": "markers",
+            "name": "Rider samples",
+            "config": {
+              "style": {
+                "size": {
+                  "fixed": 2
+                },
+                "color": {
+                  "fixed": "#0b658f"
+                },
+                "opacity": 0.65,
                 "symbol": {
                   "mode": "fixed",
                   "fixed": "img/icons/marker/circle.svg"
