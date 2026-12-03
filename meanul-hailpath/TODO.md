@@ -59,7 +59,7 @@ and record the evidence before checking it off. Use the
   target before retiring their scripts, settings and documentation.
   Repository search found no remaining callers. Cache updater subscriptions
   use `TOPIC_MAP`, and `make tiles-prepare` uses the LION graph.
-- [ ] **Pass the backend acceptance gate.** Exercise fresh installation,
+- [x] **Pass the backend acceptance gate.** Exercise fresh installation,
   retained-volume upgrade, interrupted bootstrap, CDC outage and sink replay on
   an isolated stack. Reconcile PostgreSQL outcomes with ClickHouse events and
   rollups. Require `make verify`, `make verify-quality`,

@@ -186,3 +186,20 @@ slot acknowledged that change's source LSN after approximately 21 seconds.
 The sample worker used a one-second offset flush interval. Separately,
 the live dashboard query check passed all 46 targets as the read-only
 warehouse user, with trip and driver freshness of four and three seconds.
+
+`make verify-backend` passed all five commands in the isolated checkout.
+The live comparison covered seven settled outcomes, including two completed
+rides, and nine offers. PostgreSQL and ClickHouse agreed on every event,
+fact, and offer. All three rollups matched. The closed hourly trip buckets
+totalled 4,481 completions, 103,447.58 in revenue, and 79,655.09 in payouts.
+The closed daily buckets totalled 3,518 completions, 83,730.34 in revenue,
+and 64,472.69 in payouts. The hourly funnel matched 11,780 offers and
+5,973 acceptances.
+
+The 166 walk tests passed on local Python 3.13 after copying the root
+assessment contract into the checkout and rendering its dashboard JSON
+for the isolated tile port. The live route check found 18 ended routes,
+zero off-network endpoints, and zero long two-point routes. Mean route and
+straight-line distances were 4.86 km and 3.73 km. Routes averaged 132
+vertices. The latest driver tick recorded 555 online drivers and a median
+path length of 151 vertices.
