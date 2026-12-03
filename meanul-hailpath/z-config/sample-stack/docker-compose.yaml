@@ -106,7 +106,8 @@ services:
       CH_READER_PASSWORD: ${HAILPATH_SAMPLE_CH_READER_PASSWORD:?}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     ports:
-      - "127.0.0.1:18123:8123"
+      - target: 8123
+        host_ip: 127.0.0.1
     volumes:
       - ../../e-infra-clickhouse/ddl:/ddl:ro
       - ../../e-infra-clickhouse/config/clickhouse/users.d/grants.xml:/etc/clickhouse-server/users.d/grants.xml:ro

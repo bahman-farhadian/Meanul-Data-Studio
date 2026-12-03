@@ -113,6 +113,10 @@ def sample_env(request, sample_evidence):
         boot_log.write_text(diagnostics)
         pytest.fail(f"sample stack failed to boot; see {boot_log}")
 
+    clickhouse_address = _compose("port", "clickhouse", "8123", env=env).stdout.strip()
+    _, _, clickhouse_port = clickhouse_address.rpartition(":")
+    assert clickhouse_port.isdecimal(), f"missing ClickHouse host port in {clickhouse_address!r}"
+
     runtime = pytest.MonkeyPatch()
     request.addfinalizer(runtime.undo)
     for key, value in (
@@ -124,7 +128,7 @@ def sample_env(request, sample_evidence):
             "PG_DATABASE": "hailpath",
             "REDIS_URL": f"redis://:{passwords['HAILPATH_SAMPLE_REDIS_PASSWORD']}@127.0.0.1:16379",
             "CH_HOST": "127.0.0.1",
-            "CH_HTTP_PORT": "18123",
+            "CH_HTTP_PORT": clickhouse_port,
             "CH_USER": "hailpath",
             "CH_PASSWORD": passwords["HAILPATH_SAMPLE_CH_PASSWORD"],
             "CH_DATABASE": "hailpath",
@@ -443,7 +447,7 @@ def test_warehouse_reader_cannot_insert_and_writer_cannot_install_schema(warehou
 
     def role(name, password_key):
         return clickhouse_connect.get_client(
-            host="127.0.0.1", port=18123, username=name,
+            host="127.0.0.1", port=int(os.environ["CH_HTTP_PORT"]), username=name,
             password=sample_env[password_key], database="hailpath",
         )
 
