@@ -203,3 +203,26 @@ zero off-network endpoints, and zero long two-point routes. Mean route and
 straight-line distances were 4.86 km and 3.73 km. Routes averaged 132
 vertices. The latest driver tick recorded 555 online drivers and a median
 path length of 151 vertices.
+
+## December 3, 2026 final acceptance
+
+The local laptop reran `make grafana-check verify-backend` on revision
+`637889f` at 21:48 UTC. Static validation and all 48 live Grafana query
+targets across six dashboards passed. The tile server returned HTTP 200
+for the style manifest and both PNG resolutions. The Midtown vector tile
+was 349,133 bytes, and the offline tile archive occupied 7.1 MiB.
+
+The quality checks Q0–Q14 reported zero violations. PostgreSQL and
+ClickHouse agreed on 319 settled outcomes, 601 related dispatch offers,
+and all three rollups. The walk suite passed 166 tests and emitted one
+Authlib dependency deprecation warning. The route gate covered 329 ended
+routes with zero off-network pickups, off-network drop-offs, or long
+two-point routes. Mean route and straight-line distances were 6.08 km and
+4.45 km. Routes averaged 165 vertices.
+
+All six dashboards loaded in Firefox at 1440 × 960. The fleet view showed
+distinct available, heading-to-pickup, and carrying-rider markers against
+the boroughs and street network. The Trip inspector fit a live GPS trail
+to the map for a completed ride with 170 samples. An unfinished trip
+displayed “No completed ride” in its summary. The Driver inspector
+labelled a report older than two minutes “Stale”.

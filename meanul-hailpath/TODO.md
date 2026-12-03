@@ -73,10 +73,11 @@ and record the evidence before checking it off. Use the
 - [x] **Review the map inside Grafana.** Inspect the basemap and overlays at
   the dashboard's actual viewport and zooms. Verify that streets, routes and
   positions are legible, correctly aligned and responsive on the laptop.
-- [ ] **Redesign the dashboard set around user questions.** Define the audience,
+- [x] **Redesign the dashboard set around user questions.** Define the audience,
   decision, metric source, units, time range and visual encoding for each
   dashboard. Verify the panels with live data and check that empty or stale
-  data is clear to the viewer.
+  data is clear to the viewer. See the [dashboard decisions](f-infra-grafana/README.md#dashboard-decisions)
+  and [final acceptance results](z-docs/backend-acceptance.md#december-3-2026-final-acceptance).
 
 ## Previous acceptance evidence
 
@@ -89,5 +90,5 @@ On November 28, 2026, the fresh laptop deployment passed `make verify`,
 All 46 Grafana query targets passed and both freshness metrics measured
 2 seconds. LION tiles were built from 172,512 routing edges and served
 successfully. Those checks established fresh startup, live flow and tile
-delivery. Retained-volume upgrades, failure recovery and the visual quality
-of the map inside Grafana remain open above.
+delivery. The December 2 and 3 runs added retained-volume, failure recovery,
+and in-browser map evidence.
