@@ -179,3 +179,10 @@ or newer in 130 seconds. At 184 seconds the slot had advanced and
 unconfirmed WAL had fallen from 301,848 to 182,528 bytes. Retained WAL was
 still 5,491,456 bytes at that sample. The repeat `verify-cdc` passed. The
 WAL retention cap remained at `-1` throughout the drill.
+
+The opt-in disposable Debezium run passed all 22 sample tests. Its
+restarted task delivered the missing trip through Kafka to Redis and the
+slot acknowledged that change's source LSN after approximately 21 seconds.
+The sample worker used a one-second offset flush interval. Separately,
+the live dashboard query check passed all 46 targets as the read-only
+warehouse user, with trip and driver freshness of four and three seconds.

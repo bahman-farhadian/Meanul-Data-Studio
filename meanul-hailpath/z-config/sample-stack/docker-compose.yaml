@@ -96,6 +96,40 @@ services:
       retries: 30
       start_period: 20s
 
+  debezium:
+    # Opt in with an already prepared local Avro plugin directory.
+    profiles: [cdc]
+    image: ${CONNECT_IMAGE:-quay.io/debezium/connect:3.6.4.Final}
+    pull_policy: never
+    mem_limit: 2g
+    depends_on:
+      kafka:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+    environment:
+      BOOTSTRAP_SERVERS: kafka:29092
+      GROUP_ID: hailpath-sample-connect
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_statuses
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: "1"
+      OFFSET_FLUSH_INTERVAL_MS: "1000"
+      KEY_CONVERTER: io.confluent.connect.avro.AvroConverter
+      VALUE_CONVERTER: io.confluent.connect.avro.AvroConverter
+      CONNECT_KEY_CONVERTER_SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      CONNECT_VALUE_CONVERTER_SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx1g
+    volumes:
+      - type: bind
+        source: ${HAILPATH_SAMPLE_CONNECT_PLUGIN_DIR:-./unconfigured-avro-plugin}
+        target: /kafka/connect/confluent-avro-converter
+        read_only: true
+        bind:
+          create_host_path: false
+
   clickhouse:
     image: clickhouse/clickhouse-server:26.8.38.9
     environment:

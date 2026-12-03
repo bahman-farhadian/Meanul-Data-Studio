@@ -68,6 +68,14 @@ confirmed LSN covers the burst's commit. The scratch artifact
 `cdc-wal-stalled.json` records the before, stalled, and recovered readings.
 Use the deployed Connect task and workload for the live outage measurement.
 
+For a disposable connector outage test, set
+`HAILPATH_SAMPLE_CONNECT_PLUGIN_DIR` to the prepared
+`hailpath-connect-plugins/confluent-avro-converter` directory and run
+`make verify-sample`. The Debezium image must already be present locally.
+The test stops and starts the sample connector and checks WAL catch-up and
+the corresponding trip in Redis. It writes `debezium-outage.json` when it
+passes. The default sample suite skips this test.
+
 If a usable slot stops advancing, inspect the Connect task status and logs
 for the source of the stall. Restore the database, broker, converter, or
 credentials as appropriate. Resume a paused connector or restart its failed

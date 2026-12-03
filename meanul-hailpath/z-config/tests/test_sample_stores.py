@@ -42,6 +42,8 @@ class SampleCredentials(dict):
 def _compose(
     *args: str, env: dict | None = None, check: bool = True, stdin: str | None = None
 ) -> subprocess.CompletedProcess:
+    runtime_env = os.environ.copy() if env is None else dict(env)
+    runtime_env["COMPOSE_PROFILES"] = "cdc" if runtime_env.get("HAILPATH_SAMPLE_CONNECT_PLUGIN_DIR") else ""
     cmd = [
         "docker", "compose",
         "-p", PROJECT,
@@ -54,7 +56,7 @@ def _compose(
         capture_output=True,
         text=True,
         input=stdin,
-        env=env,
+        env=runtime_env,
         cwd=REPO,
         timeout=240,
     )
@@ -76,6 +78,10 @@ def sample_evidence(tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def sample_env(request, sample_evidence):
+    plugin_dir = os.environ.get("HAILPATH_SAMPLE_CONNECT_PLUGIN_DIR")
+    if plugin_dir and not any(Path(plugin_dir).glob("kafka-connect-avro-converter-*.jar")):
+        pytest.fail("HAILPATH_SAMPLE_CONNECT_PLUGIN_DIR must contain the prepared Avro converter JAR")
+
     suite_lock = Path("/tmp/hailpath-goal-sample.lock").open("a")
     request.addfinalizer(suite_lock.close)
     try:
@@ -241,6 +247,156 @@ def test_stalled_replication_slot_retains_and_recovers_generated_wal(sample_env,
         "burst_commit_lsn": str(burst_commit),
         "catch_up_seconds": catch_up_seconds,
     }, indent=2) + "\n")
+
+
+@pytest.mark.skipif(
+    not os.environ.get("HAILPATH_SAMPLE_CONNECT_PLUGIN_DIR"),
+    reason="requires the prepared local Debezium Avro converter",
+)
+def test_debezium_outage_resumes_delivery_to_redis(sample_env, sample_evidence):
+    from cache_updater import __main__ as updater
+    from hailpath_common import postgres, redis_client
+    from hailpath_common.kafka import AvroTopicConsumer
+
+    directory = REPO / "d-infra-debezium"
+    definition = json.loads((directory / "connectors" / "hailpath-pg.json").read_text())
+    config = definition["config"]
+    config.update({
+        "database.hostname": "pg", "database.port": "5432", "database.dbname": "hailpath",
+        "database.user": "postgres", "database.password": sample_env["HAILPATH_SAMPLE_PG_PASSWORD"],
+        "table.include.list": "hailpath.trips",
+    })
+    script = directory / "verify-cdc.py"
+    spec = importlib.util.spec_from_file_location("verify_cdc", script)
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    sql = (directory / "slot-health.sql").read_text().replace(":'slot_name'", "%s")
+    env = {**os.environ, **sample_env}
+    connector_url = f"http://localhost:8083/connectors/{definition['name']}"
+
+    def connect(*args, path="", body=None):
+        return _compose(
+            "exec", "-T", "debezium", "curl", "-sS", "--fail-with-body", "--max-time", "10", *args,
+            f"{connector_url}{path}", env=env, stdin=body, check=False,
+        )
+
+    def wait_for(check, seconds, description):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            result = check()
+            if result:
+                return result
+            time.sleep(0.5)
+        pytest.fail(f"timed out waiting for {description}")
+
+    def slot_report():
+        with postgres.read_connection() as conn:
+            return conn.execute(sql, (config["slot.name"],)).fetchone()[0]
+
+    def active_slot():
+        report = slot_report()
+        return report if report["slot"] and report["slot"]["active"] else None
+
+    def running_connector():
+        reply = connect(path="/status")
+        if reply.returncode == 0:
+            status = json.loads(reply.stdout)
+            if status["connector"]["state"] == "RUNNING" and [t["state"] for t in status["tasks"]] == ["RUNNING"]:
+                return status
+        return None
+
+    with postgres.write_connection() as conn:
+        conn.execute("CREATE SCHEMA hailpath")
+        conn.execute("""
+            CREATE TABLE hailpath.trips (
+                trip_id bigint PRIMARY KEY, status text NOT NULL,
+                requested_at timestamptz NOT NULL DEFAULT now(),
+                updated_at timestamptz NOT NULL DEFAULT now()
+            )
+        """)
+
+    def register():
+        reply = connect(
+            "-X", "PUT", "-H", "Content-Type: application/json", "--data-binary", "@-",
+            path="/config", body=json.dumps(config),
+        )
+        if reply.returncode == 22 and reply.stdout:
+            error = json.loads(reply.stdout)
+            if error.get("error_code") == 400:
+                detail = error.get("message", "invalid connector config").replace(config["database.password"], "[redacted]")
+                pytest.fail(detail)
+        return reply.returncode == 0
+
+    wait_for(register, 300, "Debezium to accept the sample connector config")
+    probe.validate_connector(wait_for(running_connector, 60, "the connector task"), 1)
+    probe.validate_slot(wait_for(active_slot, 60, "the replication slot"), "pgoutput")
+    _compose("stop", "debezium", env=env)
+    assert connect(path="/status").returncode != 0
+    baseline = slot_report()
+    with pytest.raises(RuntimeError, match="active, valid and reserved"):
+        probe.validate_slot(baseline, "pgoutput")
+    with postgres.write_connection() as conn:
+        conn.execute("INSERT INTO hailpath.trips (trip_id, status) VALUES (42, 'requested')")
+        expected = conn.execute("""
+            SELECT row_to_json(t) FROM (
+                SELECT trip_id, date_trunc('milliseconds', updated_at) AS updated_at FROM hailpath.trips
+                WHERE trip_id = 42
+            ) t
+        """).fetchone()[0]
+    redis = redis_client.primary(redis_client.DB_TRIP)
+    key = redis_client.trip_key(42)
+    stalled = slot_report()
+    assert stalled["slot"]["unconfirmed_wal_bytes"] > baseline["slot"]["unconfirmed_wal_bytes"]
+    assert redis.get(key) is None
+
+    started = time.monotonic()
+    _compose("start", "debezium", env=env)
+    probe.validate_connector(wait_for(running_connector, 300, "the restarted connector task"), 1)
+
+    class UntilReflected:
+        @property
+        def requested(self):
+            return time.monotonic() >= deadline or probe.reflected_trip([expected], [redis.get(key)]) == 42
+
+    class CdcConsumer(AvroTopicConsumer):
+        source_lsn = None
+
+        def poll_once(self, *args, **kwargs):
+            message = super().poll_once(*args, **kwargs)
+            if message and message[2] and message[2]["after"]["trip_id"] == 42:
+                self.source_lsn = message[2]["source"]["lsn"]
+            return message
+
+    deadline = time.monotonic() + 40
+    consumer = CdcConsumer(["cdc.trips"], group_id="sample-cdc-outage", from_beginning=True, avro_keys=True)
+    try:
+        updater.consume(consumer, {redis_client.DB_TRIP: redis.pipeline()}, UntilReflected(), 100, 0.25)
+    finally:
+        consumer.close()
+    assert probe.reflected_trip([expected], [redis.get(key)]) == 42
+    assert consumer.source_lsn is not None
+
+    # Resume ordinary writes after verifying the missing row was delivered.
+    # The next source transaction lets Connect checkpoint the previous one.
+    with postgres.write_connection() as conn:
+        conn.execute("INSERT INTO hailpath.trips (trip_id, status) VALUES (43, 'requested')")
+
+    def confirmed_recovery():
+        report = active_slot()
+        if not report:
+            return None
+        confirmed_lsn = report["slot"]["confirmed_flush_lsn"]
+        with postgres.read_connection() as conn:
+            confirmed_bytes, = conn.execute("SELECT %s::pg_lsn - '0/0'::pg_lsn", (confirmed_lsn,)).fetchone()
+        (sample_evidence / "debezium-outage.json").write_text(json.dumps({
+            "baseline": baseline, "stalled": stalled, "recovered": report,
+            "recovered_trip_id": 42, "source_lsn": consumer.source_lsn,
+            "confirmed_bytes": int(confirmed_bytes), "elapsed_seconds": time.monotonic() - started,
+        }, indent=2) + "\n")
+        return report if confirmed_bytes >= consumer.source_lsn else None
+
+    recovered = wait_for(confirmed_recovery, 45, "the retained slot to acknowledge the trip's CDC record")
+    probe.validate_slot(recovered, "pgoutput")
 
 
 def test_quiet_cdc_batch_reaches_redis_at_the_flush_deadline(sample_env, monkeypatch):
