@@ -150,3 +150,20 @@ the normal startup recovery. The test removed the Redis projection after
 pickup and used an accelerated clock and a deterministic accepting driver.
 The ride finished with one accepted offer, two ratings, six lifecycle
 events, and an empty outbox. All 166 walk tests and 21 sample tests passed.
+
+## December 3, 2026 laptop deployment
+
+Revision `cb155bb` built eight service images and produced LION tiles from
+172,512 routing edges. GDAL reported that at least one tile exceeded its
+size limit and was encoded at lower resolution. `make tiles-health` passed
+for the style manifest, the 449,503-byte Midtown vector tile, and both
+Midtown PNG resolutions.
+
+The fresh install applied 22 PostgreSQL migrations, created the 27-object
+ClickHouse catalog, and set the bootstrap readiness flag after loading
+6,550 trips, 11,780 offers, and 8,962 ratings. The first quality check passed
+Q0–Q14. Under concurrent service load, the first archiver scan examined
+3,285 age-eligible trips and pruned all of them after checking receipts in
+0.72 seconds. The seeded PostgreSQL counts then stood at 3,265 trips, 5,846
+offers, and 4,512 ratings. This accounts for 3,285 trips, 5,934 offers, and
+4,450 ratings pruned in the first scan.
