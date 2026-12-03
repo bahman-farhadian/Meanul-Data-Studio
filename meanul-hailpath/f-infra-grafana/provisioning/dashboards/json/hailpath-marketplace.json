@@ -1,7 +1,7 @@
 {
   "uid": "hailpath-marketplace",
   "title": "Hailpath / Marketplace",
-  "description": "Fulfilment, cancellations, the matching funnel, take rate and ETA accuracy. Every rate is sum()/sum() over the rollups, never an average of rates.",
+  "description": "Compare how requests ended, how often drivers accepted, and where the marketplace left riders unserved.",
   "tags": [
     "hailpath",
     "marketplace"
@@ -33,7 +33,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Completed trips as a share of every request that reached an ending, bucketed on when the ride was ASKED for. This is the one number that counts requests nobody served - every other rollup in this warehouse filters status = 'completed' and so cannot see them.",
+      "description": "Completed rides divided by all requests with a terminal outcome, grouped by request time.",
       "gridPos": {
         "h": 5,
         "w": 6,
@@ -101,7 +101,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Both sides together. A trip that ended because nobody could be found is NOT a cancellation - it is counted separately, because the fix for it is supply, not behaviour.",
+      "description": "Driver and rider cancellations divided by all requests with a terminal outcome.",
       "gridPos": {
         "h": 5,
         "w": 6,
@@ -169,7 +169,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Offers accepted out of offers made. Dispatch offers a ride to one candidate at a time with a deadline; this number did not exist while dispatch simply assigned.",
+      "description": "Accepted dispatch offers divided by offers made in the selected window.",
       "gridPos": {
         "h": 5,
         "w": 6,
@@ -237,7 +237,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "What the platform keeps of every fare. Both sums are Decimal64(2) and exact; the cast to Float64 happens on the RATIO, never on the money - Decimal divided by Decimal truncates to the left operand's scale, which would quietly round the answer to two places.",
+      "description": "Completed-trip fares minus driver payouts, divided by gross fares.",
       "gridPos": {
         "h": 5,
         "w": 6,
@@ -308,8 +308,8 @@
       "description": "One series, so the title names it and no legend box is needed. The band behind it is the same one the stat above is judged against.",
       "gridPos": {
         "h": 8,
-        "w": 12,
-        "x": 0,
+        "w": 9,
+        "x": 15,
         "y": 5
       },
       "targets": [
@@ -367,7 +367,7 @@
     },
     {
       "id": 6,
-      "title": "How every request ended (hourly)",
+      "title": "Request outcomes by request hour",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -376,8 +376,8 @@
       "description": "Counts, stacked, so the height is demand and the colours are what happened to it. Each outcome keeps its colour whatever else is on the chart.",
       "gridPos": {
         "h": 8,
-        "w": 12,
-        "x": 12,
+        "w": 15,
+        "x": 0,
         "y": 5
       },
       "targets": [
@@ -410,10 +410,14 @@
         "overrides": [
           {
             "matcher": {
-              "id": "byName",
-              "options": "completed"
+              "id": "byRegexp",
+              "options": "/^(?:events )?completed$/"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Completed"
+              },
               {
                 "id": "color",
                 "value": {
@@ -425,10 +429,14 @@
           },
           {
             "matcher": {
-              "id": "byName",
-              "options": "cancelled_by_passenger"
+              "id": "byRegexp",
+              "options": "/^(?:events )?cancelled_by_passenger$/"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Cancelled by passenger"
+              },
               {
                 "id": "color",
                 "value": {
@@ -440,10 +448,14 @@
           },
           {
             "matcher": {
-              "id": "byName",
-              "options": "cancelled_by_driver"
+              "id": "byRegexp",
+              "options": "/^(?:events )?cancelled_by_driver$/"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Cancelled by driver"
+              },
               {
                 "id": "color",
                 "value": {
@@ -455,10 +467,14 @@
           },
           {
             "matcher": {
-              "id": "byName",
-              "options": "no_driver_found"
+              "id": "byRegexp",
+              "options": "/^(?:events )?no_driver_found$/"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "No driver found"
+              },
               {
                 "id": "color",
                 "value": {
@@ -484,18 +500,18 @@
     },
     {
       "id": 7,
-      "title": "Time to match, and rider wait at the kerb",
+      "title": "Time to match and wait at pickup",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Two series on one axis only because both are seconds. Wait at the kerb is the gap between the driver arriving and the rider getting in - the measure the 'arrived' state was added to make answerable, and what a real platform charges a per-minute wait fee against.",
+      "description": "Mean seconds from request to match, and from driver arrival to trip start.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 13
+        "y": 27
       },
       "targets": [
         {
@@ -577,7 +593,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 13
+        "y": 27
       },
       "targets": [
         {
@@ -627,7 +643,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 21
+        "y": 35
       },
       "targets": [
         {
@@ -684,18 +700,18 @@
     },
     {
       "id": 10,
-      "title": "Offers per accepted match",
+      "title": "Offers per acceptance",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "How many drivers dispatch had to ask before one took the ride. Rising means the chain is working harder for the same trip, which is the earliest visible sign of thin supply - well before fulfilment falls.",
+      "description": "All offers divided by accepted offers. The numerator includes offers for rides that never matched.",
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 21
+        "y": 35
       },
       "targets": [
         {
@@ -758,12 +774,12 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Both in seconds, so one axis is honest. Read the GAP, not the levels: dispatch offers nearest-first, so the driver who accepts is by construction among the furthest asked, and the accepted line sitting above the offered line is the chain working as designed rather than a fault.",
+      "description": "Mean pickup ETA in seconds for all offers and for accepted offers.",
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 21
+        "y": 35
       },
       "targets": [
         {
@@ -834,18 +850,18 @@
     },
     {
       "id": 12,
-      "title": "Does surge lift acceptance",
+      "title": "Driver acceptance by surge band",
       "type": "barchart",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "The question surge exists to answer. Bucketed at the OFFER, using the multiplier that was in force when the driver was asked - not recomputed later. A flat line across the bands means surge is not buying supply, whatever the price says.",
+      "description": "Observed acceptance by the multiplier at offer time. Each label includes the number of offers in the band.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 29
+        "y": 43
       },
       "targets": [
         {
@@ -856,7 +872,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT\n    multiIf(surge_multiplier < 1.05, '1.00 (flat)',\n            surge_multiplier < 1.25, '1.05 - 1.25',\n            surge_multiplier < 1.50, '1.25 - 1.50',\n            surge_multiplier < 2.00, '1.50 - 2.00',\n                                     '2.00 +')       AS surge_band,\n    countIf(status = 'accepted') / count()           AS acceptance_rate\nFROM hailpath.dispatch_offers\nWHERE $__timeFilter(offered_at)\n  AND surge_multiplier IS NOT NULL\nGROUP BY surge_band\nHAVING count() > 0\nORDER BY surge_band\n",
+          "rawSql": "WITH multiIf(surge_multiplier < 1.05, '1.00 (flat)',\n            surge_multiplier < 1.25, '1.05 - 1.25',\n            surge_multiplier < 1.50, '1.25 - 1.50',\n            surge_multiplier < 2.00, '1.50 - 2.00',\n                                     '2.00 +') AS price_band\nSELECT\n    concat(price_band, ' (', toString(count()), ')') AS surge_band,\n    countIf(status = 'accepted') / count() AS acceptance_rate\nFROM hailpath.dispatch_offers FINAL\nWHERE $__timeFilter(offered_at)\n  AND surge_multiplier IS NOT NULL\nGROUP BY price_band\nORDER BY price_band\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
@@ -892,12 +908,12 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "pgRouting promises a duration before the trip starts; this is what it cost. Zero is a perfect promise and positive means the traffic model is behind the street. Cast to Int64 before subtracting: both columns are unsigned, and an unsigned difference wraps a small early arrival into four billion seconds. No FINAL here on purpose - a duplicate shifts a quantile by nothing, and FINAL over a raw table every hour is not free.",
+      "description": "Seconds above or below the predicted ride duration. Positive values mean rides took longer.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 29
+        "y": 43
       },
       "targets": [
         {
@@ -908,7 +924,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT\n    toStartOfHour(ended_at) AS time,\n    quantile(0.5)(toInt64(actual_duration_s) - toInt64(predicted_duration_s))\n        AS p50_error_s,\n    quantile(0.9)(toInt64(actual_duration_s) - toInt64(predicted_duration_s))\n        AS p90_error_s\nFROM hailpath.trip_facts\nWHERE $__timeFilter(event_time)\n  AND final_status = 'completed'\n  AND predicted_duration_s IS NOT NULL\n  AND actual_duration_s IS NOT NULL\nGROUP BY time\nORDER BY time\n",
+          "rawSql": "SELECT\n    toStartOfHour(ended_at) AS time,\n    quantile(0.5)(toInt64(actual_duration_s) - toInt64(predicted_duration_s))\n        AS p50_error_s,\n    quantile(0.9)(toInt64(actual_duration_s) - toInt64(predicted_duration_s))\n        AS p90_error_s\nFROM hailpath.trip_facts FINAL\nWHERE $__timeFilter(event_time)\n  AND final_status = 'completed'\n  AND predicted_duration_s IS NOT NULL\n  AND actual_duration_s IS NOT NULL\nGROUP BY time\nORDER BY time\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
@@ -974,12 +990,12 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Worst zone first, because that is the one to act on. The HAVING floor keeps a zone with three requests and one failure off the top of the list - at 25 zones deep, small denominators are the only way to get noise up here.",
+      "description": "Lowest fulfilment first. A zone needs at least 20 ended requests and one match to appear.",
       "gridPos": {
-        "h": 20,
+        "h": 14,
         "w": 24,
         "x": 0,
-        "y": 37
+        "y": 13
       },
       "targets": [
         {
@@ -990,7 +1006,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT\n    pickup_zone_id,\n    sum(trips_ended)                       AS requests,\n    sum(completed) / sum(trips_ended)      AS fulfilment_rate,\n    sum(no_driver_found) / sum(trips_ended) AS no_driver_rate,\n    sum(match_s_sum) / sum(matched_trips)  AS time_to_match_s\nFROM hailpath.fulfilment_hourly\nWHERE $__timeFilter(hour)\nGROUP BY pickup_zone_id\nHAVING sum(trips_ended) >= 20 AND sum(matched_trips) > 0\nORDER BY fulfilment_rate ASC\nLIMIT 15\n",
+          "rawSql": "SELECT\n    pickup_zone_id,\n    sum(trips_ended)                       AS requests,\n    sum(completed) / sum(trips_ended)      AS fulfilment_rate,\n    sum(no_driver_found) / sum(trips_ended) AS no_driver_rate,\n    sum(match_s_sum) / sum(matched_trips)  AS time_to_match_s\nFROM hailpath.fulfilment_hourly\nWHERE $__timeFilter(hour)\nGROUP BY pickup_zone_id\nHAVING sum(trips_ended) >= 20 AND sum(matched_trips) > 0\nORDER BY fulfilment_rate ASC\nLIMIT 10\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
@@ -1003,9 +1019,34 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "pickup_zone_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Pickup zone"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open zone",
+                    "url": "/d/hailpath-city?var-zone_id=${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "fulfilment_rate"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Fulfilment"
+              },
               {
                 "id": "unit",
                 "value": "percentunit"
@@ -1050,6 +1091,10 @@
             },
             "properties": [
               {
+                "id": "displayName",
+                "value": "No driver found"
+              },
+              {
                 "id": "unit",
                 "value": "percentunit"
               },
@@ -1065,6 +1110,10 @@
               "options": "time_to_match_s"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Time to match"
+              },
               {
                 "id": "unit",
                 "value": "s"

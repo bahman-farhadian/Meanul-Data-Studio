@@ -187,6 +187,12 @@ def outcome_overrides() -> list[dict]:
     ]
 
 
+def daily_bars(unit: str, *, decimals: int = 0) -> dict:
+    chart = line(unit, decimals=decimals, minimum=0, legend=False)
+    chart["fieldConfig"]["defaults"]["custom"].update(drawStyle="bars", lineWidth=0, fillOpacity=75)
+    return chart
+
+
 def field_overrides(columns: dict[str, dict], *, empty: str = "—") -> dict:
     return {
         "defaults": {"noValue": empty},
@@ -808,7 +814,7 @@ WHERE trip_id = '${trip_id}'
 CITY = dashboard(
     uid="hailpath-city",
     title="Hailpath / City now",
-    description="Zone demand, surge, congestion. Scores near 0 at the small seed are expected.",
+    description="Find zones with more waiting riders than available drivers and check the evidence behind congestion estimates.",
     tags=["hailpath", "live", "city"],
     time_from="now-3h",
     refresh="30s",
@@ -824,7 +830,7 @@ CITY = dashboard(
     panels=[
         panel(
             1,
-            "Latest demand by zone",
+            "Highest recent demand by zone",
             "table",
             """
 SELECT
@@ -849,13 +855,22 @@ FROM (
     GROUP BY zone_id
 ) AS latest
 ORDER BY demand_score DESC
-LIMIT 15
+LIMIT 8
 """,
-            0, 0, 24, 21,
+            0, 8, 24, 11,
+            description="Top eight zones by demand score among zones updated in the last ten minutes.",
+            extra={"fieldConfig": field_overrides({
+                "zone_id": {"displayName": "Zone", "links": link("Open zone", "hailpath-city", "zone_id")},
+                "demand_score": {"displayName": "Demand score", "decimals": 2},
+                "open_requests": {"displayName": "Waiting riders"},
+                "available_drivers": {"displayName": "Available drivers"},
+                "surge_multiplier": {"displayName": "Surge multiplier", "decimals": 2},
+                "last_computed": {"displayName": "Updated"},
+            })},
         ),
         panel(
             2,
-            "Demand score, and the surge it sets (selected zone)",
+            "Demand score and surge multiplier",
             "timeseries",
             """
 SELECT computed_at AS time, demand_score, surge_multiplier
@@ -864,20 +879,16 @@ WHERE zone_id = '${zone_id}'
   AND $__timeFilter(computed_at)
 ORDER BY time
 """,
-            0, 21, 12, 8,
+            12, 0, 12, 8,
             timeseries=True,
             description=(
-                "Both are dimensionless, which is the only reason they share "
-                "an axis: the score is roughly 0..1 and the multiplier starts "
-                "at 1.0. The pair is the point - surge is derived from the "
-                "score, so the two lines moving apart means the derivation is "
-                "stale, not that demand changed."
+                "Demand score and its resulting multiplier for the selected zone. A multiplier of 1.0 is base pricing."
             ),
             extra=line("short", decimals=2),
         ),
         panel(
             3,
-            "Open requests vs free drivers (selected zone)",
+            "Waiting riders and available drivers",
             "timeseries",
             """
 SELECT computed_at AS time, open_requests, available_drivers
@@ -886,18 +897,16 @@ WHERE zone_id = '${zone_id}'
   AND $__timeFilter(computed_at)
 ORDER BY time
 """,
-            12, 21, 12, 8,
+            0, 0, 12, 8,
             timeseries=True,
             description=(
-                "Both are counts of the same kind of thing, so one axis is "
-                "honest. The gap between them is the imbalance surge exists "
-                "to close."
+                "Compare rider and driver counts over time in the selected zone."
             ),
             extra=line("short"),
         ),
         panel(
             4,
-            "Congestion factor (selected zone)",
+            "Travel time relative to free flow",
             "timeseries",
             """
 SELECT computed_at AS time, congestion_factor
@@ -906,18 +915,16 @@ WHERE zone_id = '${zone_id}'
   AND $__timeFilter(computed_at)
 ORDER BY time
 """,
-            0, 29, 12, 8,
+            0, 19, 12, 8,
             timeseries=True,
             description=(
-                "1.0 is free-flow and higher is slower. Split from the sample "
-                "counts below: a factor that lives between 1 and 2 is a flat "
-                "line at the bottom of a chart scaled to hundreds of samples."
+                "A factor of 1.0 is free-flow travel. A factor of 1.3 means segment travel times are estimated at 30% above free flow."
             ),
             extra=line("short", decimals=3, minimum=0.9, legend=False),
         ),
         panel(
             5,
-            "How much evidence that factor rests on (selected zone)",
+            "Samples and segments behind congestion",
             "timeseries",
             """
 SELECT computed_at AS time, speed_samples, segments_updated
@@ -926,12 +933,10 @@ WHERE zone_id = '${zone_id}'
   AND $__timeFilter(computed_at)
 ORDER BY time
 """,
-            12, 29, 12, 8,
+            12, 19, 12, 8,
             timeseries=True,
             description=(
-                "Real position reports behind each reading, and the road "
-                "segments it was applied to. A congestion factor computed "
-                "from three samples is a guess with a decimal point."
+                "The number of speed samples and affected road segments behind each reading. Low counts warrant closer inspection."
             ),
             extra=line("short"),
         ),
@@ -944,15 +949,15 @@ ORDER BY time
 
 HISTORY = dashboard(
     uid="hailpath-history",
-    title="Hailpath / ClickHouse history",
+    title="Hailpath / Historical performance",
     description=(
-        "Hourly and daily rollups. SummingMergeTree panels use sum(); "
-        "percentiles use quantileMerge(); distinct counts use uniqMerge()."
+        "Review trip volume, revenue, reliability, and pickup patterns in the ClickHouse rollups."
     ),
     tags=["hailpath", "history"],
     time_from="now-7d",
     refresh="1m",
     live=False,
+    timezone="UTC",
     panels=[
         panel(
             1,
@@ -967,7 +972,7 @@ WHERE $__timeFilter(hour)
 GROUP BY hour
 ORDER BY time
 """,
-            0, 0, 12, 8,
+            0, 8, 12, 8,
             timeseries=True,
             description=(
                 "Volume, on its own axis. This chart used to carry revenue "
@@ -990,7 +995,7 @@ WHERE $__timeFilter(hour)
 GROUP BY hour
 ORDER BY time
 """,
-            12, 0, 12, 8,
+            12, 8, 12, 8,
             timeseries=True,
             description=(
                 "The same hours, measured in money. Summed from Decimal64(2), "
@@ -1001,7 +1006,7 @@ ORDER BY time
         ),
         panel(
             3,
-            "Completed trips (daily, sum)",
+            "Completed trips per day",
             "timeseries",
             """
 SELECT
@@ -1012,14 +1017,14 @@ WHERE day >= toDate($__fromTime) AND day <= toDate($__toTime)
 GROUP BY day
 ORDER BY time
 """,
-            0, 8, 12, 8,
+            0, 0, 12, 8,
             timeseries=True,
-            description="The same measure a day at a time, for the weekly shape.",
-            extra=line("short", legend=False),
+            description="Completed rides per UTC day. Today's total may still grow.",
+            extra=daily_bars("short"),
         ),
         panel(
             4,
-            "Revenue (daily, sum)",
+            "Revenue per day",
             "timeseries",
             """
 SELECT
@@ -1030,14 +1035,14 @@ WHERE day >= toDate($__fromTime) AND day <= toDate($__toTime)
 GROUP BY day
 ORDER BY time
 """,
-            12, 8, 12, 8,
+            12, 0, 12, 8,
             timeseries=True,
-            description="Rolled up from the hourly table, not recomputed from raw events.",
-            extra=line("currencyUSD", decimals=2, legend=False),
+            description="Gross completed-trip fares in USD per UTC day. Today's total may still grow.",
+            extra=daily_bars("currencyUSD", decimals=2),
         ),
         panel(
             5,
-            "Trip duration p50 / p95 (quantileMerge)",
+            "Median and 95th-percentile ride duration",
             "timeseries",
             """
 SELECT
@@ -1060,7 +1065,7 @@ ORDER BY time
         ),
         panel(
             6,
-            "Driver utilization (busy / online ticks, sum)",
+            "Busy share of recorded driver ticks",
             "timeseries",
             """
 SELECT
@@ -1092,7 +1097,7 @@ ORDER BY time
         ),
         panel(
             7,
-            "Distinct drivers and riders (uniqMerge)",
+            "Distinct drivers and riders by hour",
             "timeseries",
             """
 SELECT
@@ -1115,7 +1120,7 @@ ORDER BY time
         ),
         panel(
             8,
-            "Overrun share of completed trips (hourly, sum)",
+            "Share of rides longer than predicted",
             "timeseries",
             """
 SELECT
@@ -1139,7 +1144,7 @@ ORDER BY time
         ),
         panel(
             9,
-            "Top pickup zones today (daily rollup, sum)",
+            "Top pickup zones today",
             "table",
             """
 SELECT
@@ -1151,13 +1156,20 @@ FROM hailpath.trip_stats_daily
 WHERE day = today()
 GROUP BY pickup_zone_id
 ORDER BY completed_trips DESC
-LIMIT 15
+LIMIT 10
 """,
-            0, 32, 24, 20,
+            0, 32, 12, 14,
+            description="Top ten pickup zones by completed trips on the current UTC day.",
+            extra={"fieldConfig": field_overrides({
+                "pickup_zone_id": {"displayName": "Pickup zone", "links": link("Open zone", "hailpath-city", "zone_id")},
+                "completed_trips": {"displayName": "Trips"},
+                "revenue": {"displayName": "Revenue", "unit": "currencyUSD", "decimals": 2},
+                "route_km": {"displayName": "Total route length", "unit": "lengthkm", "decimals": 0},
+            })},
         ),
         panel(
             10,
-            "Origin-destination (daily, sum)",
+            "Top pickup and drop-off pairs today",
             "table",
             """
 SELECT
@@ -1169,9 +1181,16 @@ FROM hailpath.od_matrix_daily
 WHERE day = today()
 GROUP BY pickup_zone_id, dropoff_zone_id
 ORDER BY completed_trips DESC
-LIMIT 15
+LIMIT 10
 """,
-            0, 52, 24, 20,
+            12, 32, 12, 14,
+            description="Top ten pickup and drop-off pairs by completed trips on the current UTC day.",
+            extra={"fieldConfig": field_overrides({
+                "pickup_zone_id": {"displayName": "Pickup zone"},
+                "dropoff_zone_id": {"displayName": "Drop-off zone"},
+                "completed_trips": {"displayName": "Trips"},
+                "revenue": {"displayName": "Revenue", "unit": "currencyUSD", "decimals": 2},
+            })},
         ),
     ],
 )
@@ -1204,11 +1223,7 @@ LIMIT 15
 MARKETPLACE = dashboard(
     uid="hailpath-marketplace",
     title="Hailpath / Marketplace",
-    description=(
-        "Fulfilment, cancellations, the matching funnel, take rate and ETA "
-        "accuracy. Every rate is sum()/sum() over the rollups, never an "
-        "average of rates."
-    ),
+    description="Compare how requests ended, how often drivers accepted, and where the marketplace left riders unserved.",
     tags=["hailpath", "marketplace"],
     time_from="now-24h",
     refresh="1m",
@@ -1226,13 +1241,7 @@ HAVING sum(trips_ended) > 0
             0, 0, 6, 5,
             unit="percentunit",
             steps=good_high(0.80, 0.90),
-            description=(
-                "Completed trips as a share of every request that reached an "
-                "ending, bucketed on when the ride was ASKED for. This is the "
-                "one number that counts requests nobody served - every other "
-                "rollup in this warehouse filters status = 'completed' and so "
-                "cannot see them."
-            ),
+            description="Completed rides divided by all requests with a terminal outcome, grouped by request time.",
         ),
         stat(
             2,
@@ -1248,11 +1257,7 @@ HAVING sum(trips_ended) > 0
             6, 0, 6, 5,
             unit="percentunit",
             steps=good_low(0.10, 0.20),
-            description=(
-                "Both sides together. A trip that ended because nobody could "
-                "be found is NOT a cancellation - it is counted separately, "
-                "because the fix for it is supply, not behaviour."
-            ),
+            description="Driver and rider cancellations divided by all requests with a terminal outcome.",
         ),
         stat(
             3,
@@ -1266,11 +1271,7 @@ HAVING sum(offers_made) > 0
             12, 0, 6, 5,
             unit="percentunit",
             steps=good_high(0.45, 0.60),
-            description=(
-                "Offers accepted out of offers made. Dispatch offers a ride "
-                "to one candidate at a time with a deadline; this number did "
-                "not exist while dispatch simply assigned."
-            ),
+            description="Accepted dispatch offers divided by offers made in the selected window.",
         ),
         stat(
             4,
@@ -1286,13 +1287,7 @@ HAVING sum(revenue) > 0
             18, 0, 6, 5,
             unit="percentunit",
             steps=good_low(0.25, 0.30),
-            description=(
-                "What the platform keeps of every fare. Both sums are "
-                "Decimal64(2) and exact; the cast to Float64 happens on the "
-                "RATIO, never on the money - Decimal divided by Decimal "
-                "truncates to the left operand's scale, which would quietly "
-                "round the answer to two places."
-            ),
+            description="Completed-trip fares minus driver payouts, divided by gross fares.",
         ),
         panel(
             5,
@@ -1308,7 +1303,7 @@ GROUP BY hour
 HAVING sum(trips_ended) > 0
 ORDER BY time
 """,
-            0, 5, 12, 8,
+            15, 5, 9, 8,
             timeseries=True,
             description=(
                 "One series, so the title names it and no legend box is "
@@ -1331,7 +1326,7 @@ ORDER BY time
         ),
         panel(
             6,
-            "How every request ended (hourly)",
+            "Request outcomes by request hour",
             "timeseries",
             """
 SELECT
@@ -1345,7 +1340,7 @@ WHERE $__timeFilter(hour)
 GROUP BY hour
 ORDER BY time
 """,
-            12, 5, 12, 8,
+            0, 5, 15, 8,
             timeseries=True,
             description=(
                 "Counts, stacked, so the height is demand and the colours are "
@@ -1355,7 +1350,7 @@ ORDER BY time
             extra={
                 "fieldConfig": {
                     "defaults": {"unit": "short", "custom": STACKED_BARS},
-                    "overrides": by_name(OUTCOME_COLOURS),
+                    "overrides": outcome_overrides(),
                 },
                 "options": {
                     "legend": {"showLegend": True, "displayMode": "list", "placement": "bottom"},
@@ -1365,7 +1360,7 @@ ORDER BY time
         ),
         panel(
             7,
-            "Time to match, and rider wait at the kerb",
+            "Time to match and wait at pickup",
             "timeseries",
             """
 SELECT
@@ -1378,15 +1373,9 @@ GROUP BY hour
 HAVING sum(matched_trips) > 0 AND sum(waited_trips) > 0
 ORDER BY time
 """,
-            0, 13, 12, 8,
+            0, 27, 12, 8,
             timeseries=True,
-            description=(
-                "Two series on one axis only because both are seconds. Wait "
-                "at the kerb is the gap between the driver arriving and the "
-                "rider getting in - the measure the 'arrived' state was added "
-                "to make answerable, and what a real platform charges a "
-                "per-minute wait fee against."
-            ),
+            description="Mean seconds from request to match, and from driver arrival to trip start.",
             extra={
                 "fieldConfig": {
                     "defaults": {
@@ -1416,7 +1405,7 @@ WHERE $__timeFilter(event_time)
 GROUP BY reason
 ORDER BY trips DESC
 """,
-            12, 13, 12, 8,
+            12, 27, 12, 8,
             description=(
                 "Support and analytics need 'the rider never came out' apart "
                 "from 'the driver found something better': very different "
@@ -1452,7 +1441,7 @@ GROUP BY hour
 HAVING sum(offers_made) > 0
 ORDER BY time
 """,
-            0, 21, 8, 8,
+            0, 35, 8, 8,
             timeseries=True,
             description="Offers accepted out of offers made, per hour.",
             extra={
@@ -1471,7 +1460,7 @@ ORDER BY time
         ),
         panel(
             10,
-            "Offers per accepted match",
+            "Offers per acceptance",
             "timeseries",
             """
 SELECT
@@ -1483,14 +1472,9 @@ GROUP BY hour
 HAVING sum(offers_accepted) > 0
 ORDER BY time
 """,
-            8, 21, 8, 8,
+            8, 35, 8, 8,
             timeseries=True,
-            description=(
-                "How many drivers dispatch had to ask before one took the "
-                "ride. Rising means the chain is working harder for the same "
-                "trip, which is the earliest visible sign of thin supply - "
-                "well before fulfilment falls."
-            ),
+            description="All offers divided by accepted offers. The numerator includes offers for rides that never matched.",
             extra={
                 "fieldConfig": {
                     "defaults": {
@@ -1520,15 +1504,9 @@ GROUP BY hour
 HAVING sum(eta_offers) > 0 AND sum(offers_accepted) > 0
 ORDER BY time
 """,
-            16, 21, 8, 8,
+            16, 35, 8, 8,
             timeseries=True,
-            description=(
-                "Both in seconds, so one axis is honest. Read the GAP, not "
-                "the levels: dispatch offers nearest-first, so the driver who "
-                "accepts is by construction among the furthest asked, and the "
-                "accepted line sitting above the offered line is the chain "
-                "working as designed rather than a fault."
-            ),
+            description="Mean pickup ETA in seconds for all offers and for accepted offers.",
             extra={
                 "fieldConfig": {
                     "defaults": {
@@ -1545,30 +1523,25 @@ ORDER BY time
         ),
         panel(
             12,
-            "Does surge lift acceptance",
+            "Driver acceptance by surge band",
             "barchart",
             """
-SELECT
-    multiIf(surge_multiplier < 1.05, '1.00 (flat)',
+WITH multiIf(surge_multiplier < 1.05, '1.00 (flat)',
             surge_multiplier < 1.25, '1.05 - 1.25',
             surge_multiplier < 1.50, '1.25 - 1.50',
             surge_multiplier < 2.00, '1.50 - 2.00',
-                                     '2.00 +')       AS surge_band,
-    countIf(status = 'accepted') / count()           AS acceptance_rate
-FROM hailpath.dispatch_offers
+                                     '2.00 +') AS price_band
+SELECT
+    concat(price_band, ' (', toString(count()), ')') AS surge_band,
+    countIf(status = 'accepted') / count() AS acceptance_rate
+FROM hailpath.dispatch_offers FINAL
 WHERE $__timeFilter(offered_at)
   AND surge_multiplier IS NOT NULL
-GROUP BY surge_band
-HAVING count() > 0
-ORDER BY surge_band
+GROUP BY price_band
+ORDER BY price_band
 """,
-            0, 29, 12, 8,
-            description=(
-                "The question surge exists to answer. Bucketed at the OFFER, "
-                "using the multiplier that was in force when the driver was "
-                "asked - not recomputed later. A flat line across the bands "
-                "means surge is not buying supply, whatever the price says."
-            ),
+            0, 43, 12, 8,
+            description="Observed acceptance by the multiplier at offer time. Each label includes the number of offers in the band.",
             extra={
                 "fieldConfig": {
                     "defaults": {
@@ -1598,7 +1571,7 @@ SELECT
         AS p50_error_s,
     quantile(0.9)(toInt64(actual_duration_s) - toInt64(predicted_duration_s))
         AS p90_error_s
-FROM hailpath.trip_facts
+FROM hailpath.trip_facts FINAL
 WHERE $__timeFilter(event_time)
   AND final_status = 'completed'
   AND predicted_duration_s IS NOT NULL
@@ -1606,18 +1579,9 @@ WHERE $__timeFilter(event_time)
 GROUP BY time
 ORDER BY time
 """,
-            12, 29, 12, 8,
+            12, 43, 12, 8,
             timeseries=True,
-            description=(
-                "pgRouting promises a duration before the trip starts; this "
-                "is what it cost. Zero is a perfect promise and positive "
-                "means the traffic model is behind the street. Cast to Int64 "
-                "before subtracting: both columns are unsigned, and an "
-                "unsigned difference wraps a small early arrival into four "
-                "billion seconds. No FINAL here on purpose - a duplicate "
-                "shifts a quantile by nothing, and FINAL over a raw table "
-                "every hour is not free."
-            ),
+            description="Seconds above or below the predicted ride duration. Positive values mean rides took longer.",
             extra={
                 "fieldConfig": {
                     "defaults": {
@@ -1648,22 +1612,25 @@ WHERE $__timeFilter(hour)
 GROUP BY pickup_zone_id
 HAVING sum(trips_ended) >= 20 AND sum(matched_trips) > 0
 ORDER BY fulfilment_rate ASC
-LIMIT 15
+LIMIT 10
 """,
-            0, 37, 24, 20,
-            description=(
-                "Worst zone first, because that is the one to act on. The "
-                "HAVING floor keeps a zone with three requests and one "
-                "failure off the top of the list - at 25 zones deep, small "
-                "denominators are the only way to get noise up here."
-            ),
+            0, 13, 24, 14,
+            description="Lowest fulfilment first. A zone needs at least 20 ended requests and one match to appear.",
             extra={
                 "fieldConfig": {
                     "defaults": {"unit": "short"},
                     "overrides": [
                         {
+                            "matcher": {"id": "byName", "options": "pickup_zone_id"},
+                            "properties": [
+                                {"id": "displayName", "value": "Pickup zone"},
+                                {"id": "links", "value": link("Open zone", "hailpath-city", "zone_id")},
+                            ],
+                        },
+                        {
                             "matcher": {"id": "byName", "options": "fulfilment_rate"},
                             "properties": [
+                                {"id": "displayName", "value": "Fulfilment"},
                                 {"id": "unit", "value": "percentunit"},
                                 {"id": "decimals", "value": 3},
                                 {
@@ -1679,6 +1646,7 @@ LIMIT 15
                         {
                             "matcher": {"id": "byName", "options": "no_driver_rate"},
                             "properties": [
+                                {"id": "displayName", "value": "No driver found"},
                                 {"id": "unit", "value": "percentunit"},
                                 {"id": "decimals", "value": 3},
                             ],
@@ -1686,6 +1654,7 @@ LIMIT 15
                         {
                             "matcher": {"id": "byName", "options": "time_to_match_s"},
                             "properties": [
+                                {"id": "displayName", "value": "Time to match"},
                                 {"id": "unit", "value": "s"},
                                 {"id": "decimals", "value": 1},
                             ],

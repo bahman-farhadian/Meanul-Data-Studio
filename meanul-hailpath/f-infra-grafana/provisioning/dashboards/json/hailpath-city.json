@@ -1,7 +1,7 @@
 {
   "uid": "hailpath-city",
   "title": "Hailpath / City now",
-  "description": "Zone demand, surge, congestion. Scores near 0 at the small seed are expected.",
+  "description": "Find zones with more waiting riders than available drivers and check the evidence behind congestion estimates.",
   "tags": [
     "hailpath",
     "live",
@@ -49,18 +49,18 @@
   "panels": [
     {
       "id": 1,
-      "title": "Latest demand by zone",
+      "title": "Highest recent demand by zone",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "",
+      "description": "Top eight zones by demand score among zones updated in the last ten minutes.",
       "gridPos": {
-        "h": 21,
+        "h": 11,
         "w": 24,
         "x": 0,
-        "y": 0
+        "y": 8
       },
       "targets": [
         {
@@ -71,31 +71,123 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT\n    zone_id,\n    demand_score,\n    open_requests,\n    available_drivers,\n    surge_multiplier,\n    period,\n    last_computed\nFROM (\n    SELECT\n        zone_id,\n        argMax(demand_score, computed_at) AS demand_score,\n        argMax(open_requests, computed_at) AS open_requests,\n        argMax(available_drivers, computed_at) AS available_drivers,\n        argMax(surge_multiplier, computed_at) AS surge_multiplier,\n        argMax(period, computed_at) AS period,\n        max(computed_at) AS last_computed\n    FROM hailpath.hotspot_history\n    WHERE computed_at >= now() - INTERVAL 10 MINUTE\n    GROUP BY zone_id\n) AS latest\nORDER BY demand_score DESC\nLIMIT 15\n",
+          "rawSql": "SELECT\n    zone_id,\n    demand_score,\n    open_requests,\n    available_drivers,\n    surge_multiplier,\n    period,\n    last_computed\nFROM (\n    SELECT\n        zone_id,\n        argMax(demand_score, computed_at) AS demand_score,\n        argMax(open_requests, computed_at) AS open_requests,\n        argMax(available_drivers, computed_at) AS available_drivers,\n        argMax(surge_multiplier, computed_at) AS surge_multiplier,\n        argMax(period, computed_at) AS period,\n        max(computed_at) AS last_computed\n    FROM hailpath.hotspot_history\n    WHERE computed_at >= now() - INTERVAL 10 MINUTE\n    GROUP BY zone_id\n) AS latest\nORDER BY demand_score DESC\nLIMIT 8\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
       ],
       "fieldConfig": {
-        "defaults": {},
-        "overrides": []
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "zone_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Zone"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open zone",
+                    "url": "/d/hailpath-city?var-zone_id=${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "demand_score"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Demand score"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "open_requests"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Waiting riders"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "available_drivers"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Available drivers"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "surge_multiplier"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Surge multiplier"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_computed"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Updated"
+              }
+            ]
+          }
+        ]
       },
       "options": {}
     },
     {
       "id": 2,
-      "title": "Demand score, and the surge it sets (selected zone)",
+      "title": "Demand score and surge multiplier",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Both are dimensionless, which is the only reason they share an axis: the score is roughly 0..1 and the multiplier starts at 1.0. The pair is the point - surge is derived from the score, so the two lines moving apart means the derivation is stale, not that demand changed.",
+      "description": "Demand score and its resulting multiplier for the selected zone. A multiplier of 1.0 is base pricing.",
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 0,
-        "y": 21
+        "x": 12,
+        "y": 0
       },
       "targets": [
         {
@@ -136,18 +228,18 @@
     },
     {
       "id": 3,
-      "title": "Open requests vs free drivers (selected zone)",
+      "title": "Waiting riders and available drivers",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Both are counts of the same kind of thing, so one axis is honest. The gap between them is the imbalance surge exists to close.",
+      "description": "Compare rider and driver counts over time in the selected zone.",
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
-        "y": 21
+        "x": 0,
+        "y": 0
       },
       "targets": [
         {
@@ -187,18 +279,18 @@
     },
     {
       "id": 4,
-      "title": "Congestion factor (selected zone)",
+      "title": "Travel time relative to free flow",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "1.0 is free-flow and higher is slower. Split from the sample counts below: a factor that lives between 1 and 2 is a flat line at the bottom of a chart scaled to hundreds of samples.",
+      "description": "A factor of 1.0 is free-flow travel. A factor of 1.3 means segment travel times are estimated at 30% above free flow.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 29
+        "y": 19
       },
       "targets": [
         {
@@ -240,18 +332,18 @@
     },
     {
       "id": 5,
-      "title": "How much evidence that factor rests on (selected zone)",
+      "title": "Samples and segments behind congestion",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Real position reports behind each reading, and the road segments it was applied to. A congestion factor computed from three samples is a guess with a decimal point.",
+      "description": "The number of speed samples and affected road segments behind each reading. Low counts warrant closer inspection.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 29
+        "y": 19
       },
       "targets": [
         {

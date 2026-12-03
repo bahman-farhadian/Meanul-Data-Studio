@@ -1,12 +1,12 @@
 {
   "uid": "hailpath-history",
-  "title": "Hailpath / ClickHouse history",
-  "description": "Hourly and daily rollups. SummingMergeTree panels use sum(); percentiles use quantileMerge(); distinct counts use uniqMerge().",
+  "title": "Hailpath / Historical performance",
+  "description": "Review trip volume, revenue, reliability, and pickup patterns in the ClickHouse rollups.",
   "tags": [
     "hailpath",
     "history"
   ],
-  "timezone": "America/New_York",
+  "timezone": "UTC",
   "schemaVersion": 39,
   "version": 11,
   "refresh": "1m",
@@ -38,7 +38,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 0
+        "y": 8
       },
       "targets": [
         {
@@ -89,7 +89,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 0
+        "y": 8
       },
       "targets": [
         {
@@ -130,18 +130,18 @@
     },
     {
       "id": 3,
-      "title": "Completed trips (daily, sum)",
+      "title": "Completed trips per day",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "The same measure a day at a time, for the weekly shape.",
+      "description": "Completed rides per UTC day. Today's total may still grow.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 8
+        "y": 0
       },
       "targets": [
         {
@@ -160,10 +160,12 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
+          "decimals": 0,
+          "min": 0,
           "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 10
+            "drawStyle": "bars",
+            "lineWidth": 0,
+            "fillOpacity": 75
           }
         },
         "overrides": []
@@ -181,18 +183,18 @@
     },
     {
       "id": 4,
-      "title": "Revenue (daily, sum)",
+      "title": "Revenue per day",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "Rolled up from the hourly table, not recomputed from raw events.",
+      "description": "Gross completed-trip fares in USD per UTC day. Today's total may still grow.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 8
+        "y": 0
       },
       "targets": [
         {
@@ -212,10 +214,11 @@
         "defaults": {
           "unit": "currencyUSD",
           "decimals": 2,
+          "min": 0,
           "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 10
+            "drawStyle": "bars",
+            "lineWidth": 0,
+            "fillOpacity": 75
           }
         },
         "overrides": []
@@ -233,7 +236,7 @@
     },
     {
       "id": 5,
-      "title": "Trip duration p50 / p95 (quantileMerge)",
+      "title": "Median and 95th-percentile ride duration",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -284,7 +287,7 @@
     },
     {
       "id": 6,
-      "title": "Driver utilization (busy / online ticks, sum)",
+      "title": "Busy share of recorded driver ticks",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -355,7 +358,7 @@
     },
     {
       "id": 7,
-      "title": "Distinct drivers and riders (uniqMerge)",
+      "title": "Distinct drivers and riders by hour",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -406,7 +409,7 @@
     },
     {
       "id": 8,
-      "title": "Overrun share of completed trips (hourly, sum)",
+      "title": "Share of rides longer than predicted",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -477,16 +480,16 @@
     },
     {
       "id": 9,
-      "title": "Top pickup zones today (daily rollup, sum)",
+      "title": "Top pickup zones today",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "",
+      "description": "Top ten pickup zones by completed trips on the current UTC day.",
       "gridPos": {
-        "h": 20,
-        "w": 24,
+        "h": 14,
+        "w": 12,
         "x": 0,
         "y": 32
       },
@@ -499,31 +502,107 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT\n    pickup_zone_id,\n    sum(completed_trips) AS completed_trips,\n    sum(revenue) AS revenue,\n    sum(route_km_total) AS route_km\nFROM hailpath.trip_stats_daily\nWHERE day = today()\nGROUP BY pickup_zone_id\nORDER BY completed_trips DESC\nLIMIT 15\n",
+          "rawSql": "SELECT\n    pickup_zone_id,\n    sum(completed_trips) AS completed_trips,\n    sum(revenue) AS revenue,\n    sum(route_km_total) AS route_km\nFROM hailpath.trip_stats_daily\nWHERE day = today()\nGROUP BY pickup_zone_id\nORDER BY completed_trips DESC\nLIMIT 10\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
       ],
       "fieldConfig": {
-        "defaults": {},
-        "overrides": []
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pickup_zone_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Pickup zone"
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open zone",
+                    "url": "/d/hailpath-city?var-zone_id=${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "completed_trips"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Trips"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "revenue"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Revenue"
+              },
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "route_km"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Total route length"
+              },
+              {
+                "id": "unit",
+                "value": "lengthkm"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
       },
       "options": {}
     },
     {
       "id": 10,
-      "title": "Origin-destination (daily, sum)",
+      "title": "Top pickup and drop-off pairs today",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "hailpath-clickhouse"
       },
-      "description": "",
+      "description": "Top ten pickup and drop-off pairs by completed trips on the current UTC day.",
       "gridPos": {
-        "h": 20,
-        "w": 24,
-        "x": 0,
-        "y": 52
+        "h": 14,
+        "w": 12,
+        "x": 12,
+        "y": 32
       },
       "targets": [
         {
@@ -534,14 +613,73 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT\n    pickup_zone_id,\n    dropoff_zone_id,\n    sum(completed_trips) AS completed_trips,\n    sum(revenue) AS revenue\nFROM hailpath.od_matrix_daily\nWHERE day = today()\nGROUP BY pickup_zone_id, dropoff_zone_id\nORDER BY completed_trips DESC\nLIMIT 15\n",
+          "rawSql": "SELECT\n    pickup_zone_id,\n    dropoff_zone_id,\n    sum(completed_trips) AS completed_trips,\n    sum(revenue) AS revenue\nFROM hailpath.od_matrix_daily\nWHERE day = today()\nGROUP BY pickup_zone_id, dropoff_zone_id\nORDER BY completed_trips DESC\nLIMIT 10\n",
           "refId": "A",
           "pluginVersion": "4.23.5"
         }
       ],
       "fieldConfig": {
-        "defaults": {},
-        "overrides": []
+        "defaults": {
+          "noValue": "\u2014"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pickup_zone_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Pickup zone"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "dropoff_zone_id"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Drop-off zone"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "completed_trips"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Trips"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "revenue"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Revenue"
+              },
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          }
+        ]
       },
       "options": {}
     }
